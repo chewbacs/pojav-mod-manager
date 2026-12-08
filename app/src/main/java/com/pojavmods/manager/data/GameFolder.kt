@@ -96,6 +96,12 @@ class GameFolder(private val context: Context, val treeUri: Uri) {
     fun readBytes(file: DocumentFile): ByteArray =
         context.contentResolver.openInputStream(file.uri)!!.use { it.readBytes() }
 
+    fun copy(from: DocumentFile, to: DocumentFile) {
+        context.contentResolver.openInputStream(from.uri)!!.use { input ->
+            context.contentResolver.openOutputStream(to.uri, "w")!!.use { input.copyTo(it) }
+        }
+    }
+
     /** A scratch file in the app's cache, for downloads before they go into the mods folder. */
     fun tempFile(name: String): java.io.File = java.io.File(context.cacheDir, "downloads/$name.part")
 

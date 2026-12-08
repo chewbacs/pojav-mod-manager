@@ -121,6 +121,8 @@ import com.pojavmods.manager.data.Loader
 import com.pojavmods.manager.data.ModHit
 import com.pojavmods.manager.data.Source
 import com.pojavmods.manager.data.Versions
+import com.pojavmods.manager.data.WorldInfo
+import com.pojavmods.manager.data.Worlds
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -319,8 +321,14 @@ private fun InstallationScreen(state: UiState, vm: MainViewModel, openUrl: (Stri
                 tab = 1
                 if (state.results.isEmpty() && !state.searching) vm.search(true)
             }, text = { Text("Agregar", style = MaterialTheme.typography.labelLarge) })
+            Tab(selected = tab == 2, onClick = { tab = 2; vm.loadWorlds() },
+                text = { Text("Mundos", style = MaterialTheme.typography.labelLarge) })
         }
-        if (tab == 0) ModsTab(state, vm, openUrl) else SearchTab(state, vm, openUrl)
+        when (tab) {
+            0 -> ModsTab(state, vm, openUrl)
+            1 -> SearchTab(state, vm, openUrl)
+            else -> WorldsTab(state, vm)
+        }
     }
 }
 
@@ -483,6 +491,90 @@ private fun ModsTab(state: UiState, vm: MainViewModel, openUrl: (String) -> Unit
     state.versionsFor?.let { mod -> VersionsDialog(mod, state, vm) }
     if (state.repairOpen) RepairDialog(state, vm)
     if (state.logOpen) GameLogDialog(state, vm)
+}
+
+@Composable
+private fun WorldsTab(state: UiState, vm: MainViewModel) {
+    var confirmOld by remember { mutableStateOf<WorldInfo?>(null) }
+    LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        state.worldBusy?.let { b -> item { XpBar(); Text(b, style = MaterialTheme.typography.bodySmall, color = Block.Xp) } }
+        val worlds = state.worlds
+        when {
+            worlds == null -> item { XpBar() }
+            worlds.isEmpty() -> item { Text("Esta instalación no tiene mundos guardados.", color = Block.TextDim) }
+        }
+        val saves = worlds.orEmpty().filter { !it.isBackup }
+        val backups = worlds.orEmpty().filter { it.isBackup }
+        items(saves, key = { "w:" + it.dirName }) { w -> WorldCard(w, state, vm, onRestoreOld = { confirmOld = w }) }
+        if (backups.isNotEmpty()) {
+            item { Text("Respaldos", style = MaterialTheme.typography.titleMedium, color = Block.Text, modifier = Modifier.padding(top = 8.dp)) }
+            items(backups, key = { "b:" + it.dirName }) { b ->
+                BlockCard(Modifier.fillMaxWidth()) {
+                    Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(b.dirName, color = Block.Text, style = MaterialTheme.typography.bodyMedium)
+                            Text(b.levelName, color = Block.TextDim, style = MaterialTheme.typography.bodySmall)
+                        }
+                        BlockButton(onClick = { vm.restoreBackup(b) }, style = BlockStyle.Stone, enabled = state.worldBusy == null,
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)) { Text("Restaurar") }
+                    }
+                }
+            }
+        }
+    }
+    confirmOld?.let { w ->
+        AlertDialog(
+            onDismissRequest = { confirmOld = null },
+            title = { Text("¿Usar el level.dat anterior?") },
+            text = { Text("Minecraft guarda una copia del archivo principal del mundo de la vez anterior (level.dat_old). " +
+                "Se pone en lugar del actual; el actual no se borra, queda como level.dat_dañado. Haz antes un respaldo.") },
+            confirmButton = { BlockButton(onClick = { vm.restoreOldLevel(w); confirmOld = null }) { Text("Usar el anterior") } },
+            dismissButton = { TextButton(onClick = { confirmOld = null }) { Text("Cancelar") } },
+        )
+    }
+}
+
+@Composable
+private fun WorldCard(w: WorldInfo, state: UiState, vm: MainViewModel, onRestoreOld: () -> Unit) {
+    val diffs = remember(w, state.mods) { Worlds.diff(w, state.mods, state.mcVersion) }
+    BlockCard(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(w.levelName, style = MaterialTheme.typography.titleMedium, color = Block.Text)
+            Text("Jugado: " + java.text.SimpleDateFormat("dd-MM-yyyy HH:mm", java.util.Locale.getDefault()).format(java.util.Date(w.lastPlayed)) +
+                " · carpeta ${w.dirName}", style = MaterialTheme.typography.bodySmall, color = Block.TextDim)
+            if (!w.levelOk) Text(
+                if (w.oldOk) "⚠ Su level.dat está dañado, pero hay una copia anterior que sí se lee." else "⚠ Su level.dat está dañado y no hay copia anterior legible.",
+                color = Block.Redstone, style = MaterialTheme.typography.bodySmall)
+            if (w.mods.isEmpty()) Text("Este mundo no dice con qué mods se guardó (normal en Fabric).", style = MaterialTheme.typography.bodySmall, color = Block.TextDim)
+            else if (diffs.isEmpty()) Text("✔ Tus mods coinciden con los que usó este mundo.", style = MaterialTheme.typography.bodySmall, color = Block.Xp)
+            else {
+                Text("Se guardó con mods distintos a los que tienes ahora:", style = MaterialTheme.typography.bodySmall, color = Block.Gold)
+                diffs.forEach { d ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            when {
+                                d.installed == null && d.mod != null -> "• ${d.modId}: se guardó con ${d.savedWith}, y lo tienes desactivado"
+                                d.installed == null -> "• ${d.modId}: se guardó con ${d.savedWith}, y no lo tienes"
+                                else -> "• ${d.modId}: se guardó con ${d.savedWith}, tienes ${d.installed}" + if (d.major) " ⚠" else ""
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (d.major || d.installed == null) Block.Redstone else Block.TextDim, modifier = Modifier.weight(1f),
+                        )
+                        val m = d.mod
+                        if (m != null && m.source != null && m.projectId != null && d.installed != null) {
+                            TextButton(onClick = { vm.openVersions(m) }) { Text("Cambiar") }
+                        }
+                    }
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                BlockButton(onClick = { vm.backupWorld(w) }, style = BlockStyle.Grass, enabled = state.worldBusy == null,
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)) { Text("Respaldar") }
+                if (w.hasOld && w.oldOk) BlockButton(onClick = onRestoreOld, style = BlockStyle.Stone, enabled = state.worldBusy == null,
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)) { Text("Usar level.dat anterior") }
+            }
+        }
+    }
 }
 
 @Composable

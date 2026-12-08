@@ -22,6 +22,8 @@ import com.pojavmods.manager.data.ProfileInfo
 import com.pojavmods.manager.data.Problem
 import com.pojavmods.manager.data.Repair
 import com.pojavmods.manager.data.GameLogs
+import com.pojavmods.manager.data.WorldInfo
+import com.pojavmods.manager.data.Worlds
 import com.pojavmods.manager.data.LogReport
 import com.pojavmods.manager.data.Source
 import kotlinx.coroutines.CancellationException
@@ -75,6 +77,9 @@ data class UiState(
     val versionsFor: InstalledMod? = null,
     val versions: List<com.pojavmods.manager.data.ModFile>? = null,
     val versionsError: String? = null,
+    // Worlds
+    val worlds: List<WorldInfo>? = null,
+    val worldBusy: String? = null,
 ) {
     val presentKeys: Set<String> get() = mods.mapNotNull { it.key }.toSet()
 
@@ -265,6 +270,52 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         repairFromLog = fromLog
         _state.update { it.copy(repairOpen = true, repairProblems = null, repairFixed = 0, repairErrors = emptyList(), repairStatus = "Revisando mods…") }
         viewModelScope.launch { runCheck() }
+    }
+
+    // ---- Worlds -------------------------------------------------------------------------------
+
+    fun loadWorlds() {
+        val f = folder ?: return
+        val inst = _state.value.current ?: return
+        _state.update { it.copy(worlds = null) }
+        viewModelScope.launch {
+            val r = runCatching { withContext(Dispatchers.IO) { Worlds.list(f, inst) } }
+            _state.update { it.copy(worlds = r.getOrDefault(emptyList()),
+                message = r.exceptionOrNull()?.let { e -> "No se pudieron leer los mundos: ${friendly(e)}" } ?: it.message) }
+        }
+    }
+
+    private fun worldOp(label: String, op: suspend (GameFolder, Installation) -> String) {
+        val f = folder ?: return
+        val inst = _state.value.current ?: return
+        if (_state.value.worldBusy != null) return
+        _state.update { it.copy(worldBusy = label) }
+        viewModelScope.launch {
+            try {
+                val msg = withContext(Dispatchers.IO) { op(f, inst) }
+                _state.update { it.copy(message = msg) }
+            } catch (e: Exception) {
+                _state.update { it.copy(message = "No se pudo: ${friendly(e)}") }
+            } finally {
+                _state.update { it.copy(worldBusy = null) }
+                loadWorlds()
+            }
+        }
+    }
+
+    fun backupWorld(w: WorldInfo) = worldOp("Respaldando ${w.levelName}…") { f, inst ->
+        val name = Worlds.backup(f, inst, w) { p -> _state.update { it.copy(worldBusy = "Respaldando ${w.levelName}: $p") } }
+        "Respaldo listo: $name"
+    }
+
+    fun restoreBackup(w: WorldInfo) = worldOp("Restaurando ${w.dirName}…") { f, inst ->
+        val name = Worlds.restoreBackup(f, inst, w) { p -> _state.update { it.copy(worldBusy = "Restaurando: $p") } }
+        "Restaurado como «$name» en tu lista de mundos"
+    }
+
+    fun restoreOldLevel(w: WorldInfo) = worldOp("Recuperando ${w.levelName}…") { f, inst ->
+        Worlds.restoreOldLevel(f, inst, w)
+        "Listo: ${w.levelName} usa ahora su level.dat anterior (el dañado quedó como level.dat_dañado)"
     }
 
     // ---- Game log ---------------------------------------------------------------------------
