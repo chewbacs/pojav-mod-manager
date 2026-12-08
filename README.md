@@ -1,5 +1,7 @@
 # Mods para Pojav
 
+**Descargar:** https://github.com/chewbacs/pojav-mod-manager/releases/latest/download/pojav-mods.apk
+
 App Android para buscar e instalar mods de Minecraft (Modrinth y CurseForge) directo en la
 carpeta de PojavLauncher, con sus dependencias obligatorias.
 
@@ -39,6 +41,12 @@ instalarla. Para publicar:
 1. Subir `versionCode` y `versionName` en `app/build.gradle.kts`.
 2. `./gradlew assembleRelease` (firmada con `release.jks`: **siempre la misma llave**, si no
    Android no instala encima).
-3. `gh release create vX.Y.Z app/build/outputs/apk/release/app-release.apk#pojav-mods-X.Y.Z.apk --notes "..."`
+3. Subir la APK dos veces: con versión y con nombre fijo (el nombre fijo mantiene vivo el link de
+   descarga directa):
+   ```bash
+   cp app/build/outputs/apk/release/app-release.apk /tmp/pojav-mods-X.Y.Z.apk
+   cp app/build/outputs/apk/release/app-release.apk /tmp/pojav-mods.apk
+   gh release create vX.Y.Z /tmp/pojav-mods-X.Y.Z.apk /tmp/pojav-mods.apk --notes "..."
+   ```
 
 La fuente de los títulos es Pixelify Sans (SIL OFL 1.1, ver `FONT_LICENSE_OFL.txt`).
