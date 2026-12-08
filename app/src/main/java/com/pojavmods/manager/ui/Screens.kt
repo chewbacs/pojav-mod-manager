@@ -120,6 +120,7 @@ import com.pojavmods.manager.data.Installation
 import com.pojavmods.manager.data.Loader
 import com.pojavmods.manager.data.ModHit
 import com.pojavmods.manager.data.Source
+import com.pojavmods.manager.data.Versions
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -374,6 +375,7 @@ private fun FiltersBar(state: UiState, vm: MainViewModel) {
 private fun ModsTab(state: UiState, vm: MainViewModel, openUrl: (String) -> Unit) {
     var toDelete by remember { mutableStateOf<InstalledMod?>(null) }
     var toDisable by remember { mutableStateOf<Pair<InstalledMod, List<InstalledMod>>?>(null) }
+    var confirmMajor by remember { mutableStateOf<InstalledMod?>(null) }
     Column(Modifier.fillMaxSize()) {
     Column(Modifier.padding(horizontal = 16.dp).padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         if (state.scanning) {
@@ -421,7 +423,8 @@ private fun ModsTab(state: UiState, vm: MainViewModel, openUrl: (String) -> Unit
                     if (deps.isEmpty()) vm.toggleMod(mod) else toDisable = mod to deps
                 },
                 onDelete = { toDelete = mod },
-                onUpdate = { vm.update(mod) },
+                onUpdate = { if (mod.majorUpdate) confirmMajor = mod else vm.update(mod) },
+                onVersions = if (mod.source != null && mod.projectId != null) ({ vm.openVersions(mod) }) else null,
                 onOpen = mod.pageUrl?.let { url -> { openUrl(url) } },
             )
         }
@@ -464,8 +467,69 @@ private fun ModsTab(state: UiState, vm: MainViewModel, openUrl: (String) -> Unit
             },
         )
     }
+    confirmMajor?.let { mod ->
+        AlertDialog(
+            onDismissRequest = { confirmMajor = null },
+            title = { Text("¿Saltar a ${mod.update?.versionName}?") },
+            text = {
+                Text("Es una versión mayor de ${mod.name} (${mod.version ?: "?"} → ${mod.update?.versionName}). " +
+                    "Los addons hechos para la versión anterior pueden dejar de funcionar y los mundos pueden no abrir.\n\n" +
+                    "Haz una copia de tus mundos (carpeta saves) antes.")
+            },
+            confirmButton = { BlockButton(onClick = { vm.update(mod); confirmMajor = null }, style = BlockStyle.Redstone) { Text("Actualizar igual") } },
+            dismissButton = { TextButton(onClick = { confirmMajor = null }) { Text("Cancelar") } },
+        )
+    }
+    state.versionsFor?.let { mod -> VersionsDialog(mod, state, vm) }
     if (state.repairOpen) RepairDialog(state, vm)
     if (state.logOpen) GameLogDialog(state, vm)
+}
+
+@Composable
+private fun VersionsDialog(mod: InstalledMod, state: UiState, vm: MainViewModel) {
+    var pick by remember { mutableStateOf<com.pojavmods.manager.data.ModFile?>(null) }
+    val current = mod.fileName.removeSuffix(".disabled")
+    AlertDialog(
+        onDismissRequest = vm::closeVersions,
+        title = { Text("Versiones de ${mod.name}") },
+        text = {
+            Column(Modifier.heightIn(max = 480.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("Para Minecraft ${state.mcVersion.ifBlank { "?" }} ${state.loader?.label ?: ""}. Toca una para instalarla en lugar de la actual.",
+                    style = MaterialTheme.typography.bodySmall, color = Block.TextDim)
+                when {
+                    state.versionsError != null -> Text(state.versionsError, color = MaterialTheme.colorScheme.error)
+                    state.versions == null -> XpBar()
+                    state.versions.isEmpty() -> Text("No hay versiones para esta combinación.", color = Block.TextDim)
+                    else -> state.versions.forEach { f ->
+                        val installed = f.fileName == current
+                        val major = Versions.isMajorJump(mod.version, f.versionName, state.mcVersion)
+                        BlockCard(Modifier.fillMaxWidth().clickable(enabled = !installed) { pick = f }) {
+                            Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(f.versionName, color = if (installed) Block.Xp else Block.Text,
+                                        style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                    Text(f.date.take(10) + if (major) " · otra versión mayor" else "", style = MaterialTheme.typography.bodySmall,
+                                        color = if (major) Block.Gold else Block.TextDim)
+                                }
+                                if (installed) Tag("Instalada", Block.Grass)
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = { TextButton(onClick = vm::closeVersions) { Text("Cerrar") } },
+    )
+    pick?.let { f ->
+        AlertDialog(
+            onDismissRequest = { pick = null },
+            title = { Text("¿Instalar ${f.versionName}?") },
+            text = { Text("Reemplaza a ${mod.fileName}. Si es otra versión mayor, haz antes una copia de tus mundos (carpeta saves).") },
+            confirmButton = { BlockButton(onClick = { vm.chooseVersion(f); pick = null }) { Text("Instalar") } },
+            dismissButton = { TextButton(onClick = { pick = null }) { Text("Cancelar") } },
+        )
+    }
 }
 
 @Composable
@@ -569,6 +633,7 @@ private fun InstalledModCard(
     onDelete: () -> Unit,
     onUpdate: () -> Unit,
     onOpen: (() -> Unit)?,
+    onVersions: (() -> Unit)? = null,
 ) {
     BlockCard(Modifier.fillMaxWidth().alpha(if (mod.enabled) 1f else 0.6f)) {
         Column(Modifier.padding(start = 12.dp, end = 4.dp, top = 10.dp, bottom = 10.dp)) {
@@ -580,8 +645,10 @@ private fun InstalledModCard(
                         color = Block.Text, modifier = if (onOpen != null) Modifier.clickable(onClick = onOpen) else Modifier)
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                         if (!mod.enabled) Tag("Desactivado", Block.Redstone) else SourceTag(mod.source)
-                        Text(listOfNotNull(mod.version, formatSize(mod.size)).joinToString(" · "),
-                            style = MaterialTheme.typography.bodySmall, color = Block.TextDim, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(listOfNotNull(mod.version, formatSize(mod.size)).joinToString(" · ") + if (onVersions != null) " ▾" else "",
+                            style = MaterialTheme.typography.bodySmall, color = if (onVersions != null) Block.Diamond else Block.TextDim,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            modifier = if (onVersions != null && busy == null) Modifier.clickable(onClick = onVersions) else Modifier)
                     }
                 }
                 Switch(checked = mod.enabled, onCheckedChange = { onToggle() }, enabled = busy == null,
@@ -595,9 +662,10 @@ private fun InstalledModCard(
                     Text(busy, style = MaterialTheme.typography.bodySmall, color = Block.Xp)
                 }
                 mod.update != null -> Row(Modifier.padding(top = 6.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text("★ Nueva: ${mod.update.versionName}", style = MaterialTheme.typography.bodySmall,
-                        color = Block.Gold, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    BlockButton(onClick = onUpdate, style = BlockStyle.Gold, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)) {
+                    Text(if (mod.majorUpdate) "⚠ Salto grande a ${mod.update.versionName}: puede romper addons y mundos" else "★ Nueva: ${mod.update.versionName}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (mod.majorUpdate) Block.Redstone else Block.Gold, modifier = Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    BlockButton(onClick = onUpdate, style = if (mod.majorUpdate) BlockStyle.Stone else BlockStyle.Gold, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)) {
                         Icon(Icons.Default.SystemUpdateAlt, null, Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))
                         Text("Actualizar")

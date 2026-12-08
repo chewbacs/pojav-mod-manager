@@ -77,6 +77,8 @@ data class InstalledMod(
     val jar: JarInfo? = null,
     /** Projects (on [source]) that this file's catalog page says it requires. */
     val requires: List<String> = emptyList(),
+    /** The offered update changes the major version: can break addons and worlds. */
+    val majorUpdate: Boolean = false,
 ) {
     val key: String? get() = if (source != null && projectId != null) "${source.name}:$projectId" else null
 }

@@ -71,6 +71,10 @@ data class UiState(
     val logOpen: Boolean = false,
     val logLoading: Boolean = false,
     val logReport: LogReport? = null,
+    // Version picker
+    val versionsFor: InstalledMod? = null,
+    val versions: List<com.pojavmods.manager.data.ModFile>? = null,
+    val versionsError: String? = null,
 ) {
     val presentKeys: Set<String> get() = mods.mapNotNull { it.key }.toSet()
 
@@ -78,7 +82,8 @@ data class UiState(
     val presentNames: Set<String> get() = mods.map { normalizeName(it.name) }.toSet()
 
     fun isInstalled(hit: ModHit): Boolean = hit.key in presentKeys || normalizeName(hit.title) in presentNames
-    val updatable: List<InstalledMod> get() = mods.filter { it.update != null }
+    /** Safe updates, for «Actualizar todo»: major-version jumps are left for the person to decide one by one. */
+    val updatable: List<InstalledMod> get() = mods.filter { it.update != null && !it.majorUpdate }
 }
 
 fun normalizeName(name: String): String =
@@ -309,7 +314,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val s = _state.value
         try {
             val problems = withContext(Dispatchers.IO) {
-                Repair(f, prefs, cfApi()).check(s.mods, s.mcVersion.ifBlank { null }, s.loader, repairFromLog) { msg ->
+                Repair(f, prefs, cfApi()).check(s.mods, s.mcVersion.ifBlank { null }, s.loader, repairFromLog,
+                    Repair.loaderVersion(s.profile?.versionId)) { msg ->
                     _state.update { it.copy(repairStatus = msg) }
                 }
             }
@@ -351,10 +357,46 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         (listOf(mod) + dependentsOf(mod)).forEach { if (it.enabled) toggleMod(it) }
     }
 
-    fun update(mod: InstalledMod) = runUpdates(listOf(mod))
-    fun updateAll() = runUpdates(_state.value.updatable)
+    fun update(mod: InstalledMod) = mod.update?.let { runUpdates(listOf(mod to it)) }
+    fun updateAll() = runUpdates(_state.value.updatable.map { it to it.update!! })
 
-    private fun runUpdates(mods: List<InstalledMod>) {
+    fun openVersions(mod: InstalledMod) {
+        val source = mod.source
+        val pid = mod.projectId
+        if (source == null || pid == null) {
+            _state.update { it.copy(message = "No sé de dónde viene ${mod.name}: no puedo listar sus versiones.") }
+            return
+        }
+        val s = _state.value
+        _state.update { it.copy(versionsFor = mod, versions = null, versionsError = null) }
+        viewModelScope.launch {
+            try {
+                val list = withContext(Dispatchers.IO) {
+                    when (source) {
+                        Source.MODRINTH -> ModrinthApi.versions(pid, s.mcVersion.ifBlank { null }, s.loader)
+                        Source.CURSEFORGE -> cfApi()?.versions(pid, s.mcVersion.ifBlank { null }, s.loader)
+                            ?: error("Falta la API key de CurseForge (Ajustes)")
+                    }
+                }
+                _state.update { it.copy(versions = list) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _state.update { it.copy(versionsError = friendly(e)) }
+            }
+        }
+    }
+
+    fun closeVersions() = _state.update { it.copy(versionsFor = null, versions = null, versionsError = null) }
+
+    fun chooseVersion(file: com.pojavmods.manager.data.ModFile) {
+        val mod = _state.value.versionsFor ?: return
+        closeVersions()
+        runUpdates(listOf(mod to file))
+    }
+
+    private fun runUpdates(pairs: List<Pair<InstalledMod, com.pojavmods.manager.data.ModFile>>) {
+        val mods = pairs.map { it.first }
         val f = folder ?: return
         val s = _state.value
         val inst = s.current ?: return
@@ -365,10 +407,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             var manualUrl: String? = null
             var deps = 0
             var ok = 0
-            for (mod in mods) {
+            for ((mod, file) in pairs) {
                 try {
                     val r = withContext(Dispatchers.IO) {
-                        Installer(f, prefs, cfApi()).update(mod, inst.path, s.mcVersion.ifBlank { null }, s.loader, s.presentKeys) { msg ->
+                        Installer(f, prefs, cfApi()).replace(mod, file, inst.path, s.mcVersion.ifBlank { null }, s.loader, s.presentKeys) { msg ->
                             _state.update { it.copy(busy = it.busy + (mod.fileName to msg)) }
                         }
                     }

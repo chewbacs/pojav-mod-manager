@@ -50,8 +50,11 @@ class Installer(
     }
 
     /** Replaces an installed mod with its update, keeping it enabled or disabled, and adds missing deps. */
-    fun update(mod: InstalledMod, path: List<String>, mc: String?, loader: Loader?, present: Set<String>, progress: (String) -> Unit): Result {
-        val file = mod.update ?: error("${mod.name} no tiene actualización")
+    fun update(mod: InstalledMod, path: List<String>, mc: String?, loader: Loader?, present: Set<String>, progress: (String) -> Unit): Result =
+        replace(mod, mod.update ?: error("${mod.name} no tiene actualización"), path, mc, loader, present, progress)
+
+    /** Puts [file] in place of [mod] (update or a chosen older version), keeping it enabled or disabled. */
+    fun replace(mod: InstalledMod, file: ModFile, path: List<String>, mc: String?, loader: Loader?, present: Set<String>, progress: (String) -> Unit): Result {
         installFile(file, mod.name, path, mod.enabled, progress)
         if (!file.fileName.equals(mod.fileName.removeSuffix(".disabled"), ignoreCase = false)) {
             folder.findMod(path, mod.fileName)?.delete()

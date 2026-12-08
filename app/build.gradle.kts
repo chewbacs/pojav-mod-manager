@@ -19,8 +19,8 @@ android {
         applicationId = "com.pojavmods.manager"
         minSdk = 26
         targetSdk = 36
-        versionCode = 7
-        versionName = "0.3.2"
+        versionCode = 8
+        versionName = "0.3.3"
         // GitHub "owner/repo" whose latest release the app checks for updates.
         buildConfigField("String", "UPDATE_REPO", "\"${project.findProperty("updateRepo") ?: ""}\"")
     }

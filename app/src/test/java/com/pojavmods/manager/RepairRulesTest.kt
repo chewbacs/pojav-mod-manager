@@ -106,3 +106,23 @@ class GameLogsTest {
         assertTrue(g.single().title.contains("Rendering overlay"))
     }
 }
+
+class MajorJumpTest {
+    @Test fun createJump() {
+        assertTrue(Versions.isMajorJump("1.20.1-0.5.1.j", "mc1.20.1-6.0.8", "1.20.1"))
+        assertTrue(Versions.isMajorJump("0.5.1.j", "1.20.1-6.0.6", "1.20.1"))
+        assertEquals(false, Versions.isMajorJump("1.20.1-0.5.1.f", "1.20.1-0.5.1.j", "1.20.1"))
+        assertEquals(false, Versions.isMajorJump("2.5.1+mc1.20.1", "2.5.2+mc1.20.1", "1.20.1"))
+        assertEquals(false, Versions.isMajorJump("mc1.20.1-0.5.13-fabric", "mc1.20.1-0.5.14-fabric", "1.20.1"))
+        assertEquals(false, Versions.isMajorJump("15.75.0.244", "15.20.0.106", "1.20.1"))
+    }
+}
+
+class LoaderVersionTest {
+    @Test fun parses() {
+        assertEquals("47.1.3", com.pojavmods.manager.data.Repair.loaderVersion("1.20.1-forge-47.1.3"))
+        assertEquals("20.4.237", com.pojavmods.manager.data.Repair.loaderVersion("neoforge-20.4.237"))
+        assertEquals("0.15.11", com.pojavmods.manager.data.Repair.loaderVersion("fabric-loader-0.15.11-1.20.1"))
+        assertEquals(false, Versions.inMavenRange("47.0.35", "[47.1.3,)"))
+    }
+}

@@ -79,6 +79,7 @@ class ModScanner(
             warning = (warning?.let { "$it. " } ?: "") + "No se pudo consultar CurseForge: ${e.message}"
         }
 
+        mods = mods.map { m -> m.update?.let { u -> m.copy(majorUpdate = Versions.isMajorJump(m.version, u.versionName, mc)) } ?: m }
         if (!canUpdate && warning == null) {
             warning = "Indica versión de Minecraft y loader para buscar actualizaciones."
         }

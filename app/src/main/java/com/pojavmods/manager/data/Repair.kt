@@ -23,7 +23,7 @@ class Repair(private val folder: GameFolder, private val prefs: Prefs, private v
     /** [fromLog]: mod ids the game log says are missing → who asked for them (a mod id or name). */
     fun check(
         mods: List<InstalledMod>, mc: String?, loader: Loader?,
-        fromLog: Map<String, String> = emptyMap(), progress: (String) -> Unit,
+        fromLog: Map<String, String> = emptyMap(), loaderVersion: String? = null, progress: (String) -> Unit,
     ): List<Problem> {
         progress("Revisando mods…")
         val problems = mutableListOf<Problem>()
@@ -56,6 +56,18 @@ class Repair(private val folder: GameFolder, private val prefs: Prefs, private v
             val dep = relevantDeps(m, loader).firstOrNull { it.modId == "minecraft" } ?: continue
             if (inRange(mc, dep) == false) disable(m, "${m.name} es para otra versión de Minecraft",
                 "Pide Minecraft ${dep.range}, y esta instalación es $mc.")
+        }
+
+        // 3b. Mods that need a newer Forge/NeoForge/Fabric Loader than the profile has. Not fixable from here.
+        val loaderIds = setOf("forge", "neoforge", "fabricloader", "fabric-loader")
+        if (loaderVersion != null) for (m in enabled.filter { it.fileName !in off }) {
+            val dep = relevantDeps(m, loader).firstOrNull { it.modId in loaderIds } ?: continue
+            if (inRange(loaderVersion, dep) == false) problems += Problem(
+                "${m.name} necesita ${loader?.label ?: dep.modId} ${dep.range}",
+                "Tu perfil tiene ${loader?.label ?: dep.modId} $loaderVersion. Instala un ${loader?.label ?: "loader"} más nuevo en PojavLauncher, " +
+                    "o elige otra versión de ${m.name} tocando su versión en la lista.",
+                null, listOf(m.name),
+            )
         }
 
         // 4. The same mod twice.
@@ -237,6 +249,15 @@ class Repair(private val folder: GameFolder, private val prefs: Prefs, private v
             "minecraft", "java", "forge", "neoforge", "fabricloader", "fabric-loader", "quilt_loader",
             "javafml", "lowcodefml", "mixinextras",
         )
+
+        /** Loader version from a launcher version id: "1.20.1-forge-47.1.3", "neoforge-20.4.237", "fabric-loader-0.15.11-1.20.1". */
+        fun loaderVersion(versionId: String?): String? {
+            val id = versionId ?: return null
+            Regex("""(?i)forge-([\d.]+)""").find(id)?.let { if (!id.contains("neoforge", true)) return it.groupValues[1] }
+            Regex("""(?i)neoforge-([\d.]+)""").find(id)?.let { return it.groupValues[1] }
+            Regex("""(?i)(?:fabric|quilt)-loader-([\d.]+)""").find(id)?.let { return it.groupValues[1] }
+            return null
+        }
 
         fun accepts(instance: Loader, jar: Loader, connector: Boolean): Boolean = when (instance) {
             Loader.FABRIC -> jar == Loader.FABRIC

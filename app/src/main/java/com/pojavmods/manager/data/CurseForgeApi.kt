@@ -81,6 +81,26 @@ class CurseForgeApi(private val apiKey: String) {
         return m.getLong("id").toString() to m.optString("name", slug)
     }
 
+    /** Every available file of a mod for this Minecraft version and loader, newest first. */
+    fun versions(modId: String, mc: String?, loader: Loader?): List<ModFile> {
+        val out = mutableListOf<ModFile>()
+        for (l in loader?.compatible ?: listOf(null)) {
+            val sb = StringBuilder("$base/mods/$modId/files?pageSize=50")
+            if (!mc.isNullOrBlank()) sb.append("&gameVersion=${Http.enc(mc)}")
+            if (l != null) sb.append("&modLoaderType=${l.curseForge}")
+            val data = JSONObject(Http.get(sb.toString(), headers)).getJSONArray("data")
+            (0 until data.length()).map { data.getJSONObject(it) }.filter { it.optBoolean("isAvailable", true) }.forEach { f ->
+                val deps = f.optJSONArray("dependencies")
+                val required = if (deps == null) emptyList() else (0 until deps.length()).map { deps.getJSONObject(it) }
+                    .filter { it.optInt("relationType") == REQUIRED_DEPENDENCY }.map { it.getLong("modId").toString() }
+                out += ModFile(Source.CURSEFORGE, modId, f.getLong("id").toString(), f.getString("fileName"),
+                    f.optString("downloadUrl").takeIf { it.isNotBlank() && it != "null" },
+                    f.optString("displayName").ifBlank { f.getString("fileName") }, f.optString("fileDate"), required)
+            }
+        }
+        return out.distinctBy { it.fileId }.sortedByDescending { it.date }
+    }
+
     fun bestFile(modId: String, mc: String?, loader: Loader?): ModFile? {
         val loaders = loader?.compatible ?: listOf(null)
         for (l in loaders) {

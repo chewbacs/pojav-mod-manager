@@ -81,6 +81,16 @@ object ModrinthApi {
         )
     }
 
+    /** Every version of a project for this Minecraft version and loader, newest first. */
+    fun versions(projectId: String, mc: String?, loader: Loader?): List<ModFile> {
+        val params = buildList {
+            if (loader != null) add("loaders=" + Http.enc(JSONArray(loader.compatible.map { it.modrinth }).toString()))
+            if (!mc.isNullOrBlank()) add("game_versions=" + Http.enc(JSONArray().put(mc).toString()))
+        }.joinToString("&")
+        val versions = JSONArray(Http.get("$BASE/project/$projectId/version?$params"))
+        return (0 until versions.length()).map { toModFile(projectId, versions.getJSONObject(it)) }
+    }
+
     fun bestFile(projectId: String, mc: String?, loader: Loader?): ModFile? {
         val params = buildList {
             if (loader != null) add("loaders=" + Http.enc(JSONArray(loader.compatible.map { it.modrinth }).toString()))

@@ -10,6 +10,25 @@ object Versions {
     fun parts(v: String): List<Long>? =
         CORE.find(v)?.groupValues?.get(1)?.split('.')?.map { it.toLongOrNull() ?: return null }
 
+    /**
+     * The leading number of a mod's own version, ignoring the Minecraft version some authors put in it:
+     * "1.20.1-0.5.1.j" → 0, "mc1.20.1-6.0.8" → 6, "2.5.1+mc1.20.1" → 2.
+     */
+    fun modMajor(v: String?, mc: String?): Long? {
+        if (v.isNullOrBlank()) return null
+        var x = v
+        if (!mc.isNullOrBlank()) x = x.replace("mc$mc", " ").replace(mc, " ")
+        x = x.replace(Regex("""(?i)\b(mc|forge|fabric|neoforge|quilt)\b"""), " ")
+        return Regex("""\d+""").find(x)?.value?.toLongOrNull()
+    }
+
+    /** True when going from [from] to [to] changes the mod's major version (e.g. Create 0.5 → 6.0). */
+    fun isMajorJump(from: String?, to: String?, mc: String?): Boolean {
+        val a = modMajor(from, mc) ?: return false
+        val b = modMajor(to, mc) ?: return false
+        return a != b
+    }
+
     fun compare(a: String, b: String): Int? {
         val x = parts(a) ?: return null
         val y = parts(b) ?: return null
