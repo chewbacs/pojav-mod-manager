@@ -21,6 +21,8 @@ import com.pojavmods.manager.data.Prefs
 import com.pojavmods.manager.data.ProfileInfo
 import com.pojavmods.manager.data.Problem
 import com.pojavmods.manager.data.Repair
+import com.pojavmods.manager.data.GameLogs
+import com.pojavmods.manager.data.LogReport
 import com.pojavmods.manager.data.Source
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -65,6 +67,10 @@ data class UiState(
     val repairProblems: List<Problem>? = null,
     val repairFixed: Int = 0,
     val repairErrors: List<String> = emptyList(),
+    // Game log
+    val logOpen: Boolean = false,
+    val logLoading: Boolean = false,
+    val logReport: LogReport? = null,
 ) {
     val presentKeys: Set<String> get() = mods.mapNotNull { it.key }.toSet()
 
@@ -247,10 +253,54 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---- Repair -----------------------------------------------------------------------------
 
-    fun startRepair() {
+    private var repairFromLog: Map<String, String> = emptyMap()
+
+    fun startRepair(fromLog: Map<String, String> = emptyMap()) {
         if (_state.value.current == null) return
+        repairFromLog = fromLog
         _state.update { it.copy(repairOpen = true, repairProblems = null, repairFixed = 0, repairErrors = emptyList(), repairStatus = "Revisando mods…") }
         viewModelScope.launch { runCheck() }
+    }
+
+    // ---- Game log ---------------------------------------------------------------------------
+
+    fun openGameLog() {
+        val f = folder ?: return
+        val inst = _state.value.current ?: return
+        _state.update { it.copy(logOpen = true, logLoading = true, logReport = null) }
+        viewModelScope.launch {
+            val r = runCatching { withContext(Dispatchers.IO) { GameLogs.latest(f, inst) } }
+            _state.update { it.copy(logLoading = false, logReport = r.getOrNull(),
+                message = r.exceptionOrNull()?.let { e -> "No se pudo leer el log: ${friendly(e)}" } ?: it.message) }
+        }
+    }
+
+    fun closeGameLog() = _state.update { it.copy(logOpen = false, logReport = null) }
+
+    /** Repairs using what the log said was missing, on top of the normal checks. */
+    fun repairFromLog() {
+        val r = _state.value.logReport ?: return
+        val missing = r.findings.mapNotNull { f -> f.missingModId?.let { it to (f.requester ?: "") } }.toMap()
+        closeGameLog()
+        startRepair(missing)
+    }
+
+    fun shareGameLog() {
+        val r = _state.value.logReport ?: return
+        val app = getApplication<Application>()
+        viewModelScope.launch {
+            try {
+                val file = withContext(Dispatchers.IO) {
+                    java.io.File(app.cacheDir, "logs").apply { mkdirs() }.resolve("log-minecraft.txt").apply { writeText(r.text) }
+                }
+                val uri = androidx.core.content.FileProvider.getUriForFile(app, "${app.packageName}.updates", file)
+                val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_STREAM, uri)
+                    .putExtra(Intent.EXTRA_SUBJECT, "Log de Minecraft").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                app.startActivity(Intent.createChooser(send, "Compartir log").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION))
+            } catch (e: Exception) {
+                _state.update { it.copy(message = "No se pudo compartir: ${friendly(e)}") }
+            }
+        }
     }
 
     private suspend fun runCheck() {
@@ -259,7 +309,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val s = _state.value
         try {
             val problems = withContext(Dispatchers.IO) {
-                Repair(f, prefs, cfApi()).check(s.mods, s.mcVersion.ifBlank { null }, s.loader) { msg ->
+                Repair(f, prefs, cfApi()).check(s.mods, s.mcVersion.ifBlank { null }, s.loader, repairFromLog) { msg ->
                     _state.update { it.copy(repairStatus = msg) }
                 }
             }

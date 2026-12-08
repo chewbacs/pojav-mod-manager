@@ -20,7 +20,11 @@ sealed interface Fix {
 /** Checks an installation's mods offline (plus an online lookup for missing dependencies) and fixes them. */
 class Repair(private val folder: GameFolder, private val prefs: Prefs, private val curseForge: CurseForgeApi?) {
 
-    fun check(mods: List<InstalledMod>, mc: String?, loader: Loader?, progress: (String) -> Unit): List<Problem> {
+    /** [fromLog]: mod ids the game log says are missing → who asked for them (a mod id or name). */
+    fun check(
+        mods: List<InstalledMod>, mc: String?, loader: Loader?,
+        fromLog: Map<String, String> = emptyMap(), progress: (String) -> Unit,
+    ): List<Problem> {
         progress("Revisando mods…")
         val problems = mutableListOf<Problem>()
         val off = mutableSetOf<String>()
@@ -76,18 +80,29 @@ class Repair(private val folder: GameFolder, private val prefs: Prefs, private v
             if (loader == Loader.QUILT && d.modId.startsWith("fabric")) continue
             missing.getOrPut(d.modId) { mutableListOf() }.let { if (m !in it) it += m }
         }
+        val logWho = mutableMapOf<String, String>()
+        for ((id, by) in fromLog) {
+            if (id in BUILTIN || id in provided) continue
+            val requester = active.firstOrNull { it.jar?.provided?.containsKey(by) == true }
+            val list = missing.getOrPut(id) { mutableListOf() }
+            if (requester != null && requester !in list) list += requester
+            if (requester == null) logWho[id] = by
+        }
         for ((id, dependents) in missing) {
-            val who = dependents.joinToString { it.name }
+            val whoNames = dependents.map { it.name }.ifEmpty { listOfNotNull(logWho[id]) }
             val disabled = mods.firstOrNull { m -> !m.enabled && m.jar?.let { it.valid && it.provided.containsKey(id) } == true }
             if (disabled != null) {
-                addNeed(problems, dependents.map { it.name }, disabled.name, "${disabled.name} está desactivado.",
+                addNeed(problems, whoNames, disabled.name, "${disabled.name} está desactivado.",
                     Fix.Enable(disabled.fileName, disabled.name))
                 continue
             }
             progress("Buscando $id…")
             val found = runCatching { findOnline(id, mc, loader) }.getOrNull()
             if (found != null) {
-                addNeed(problems, dependents.map { it.name }, found.title, "No está instalado.", found)
+                addNeed(problems, whoNames, found.title, "No está instalado.", found)
+            } else if (dependents.isEmpty()) {
+                problems += Problem("${whoNames.joinToString()} necesita «$id»".trim(),
+                    "El juego lo pide, pero no lo encontré para esta versión. Desactiva el mod que lo pide.", null)
             } else {
                 unresolved += id to dependents
             }

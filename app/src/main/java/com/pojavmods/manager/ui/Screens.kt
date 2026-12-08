@@ -56,6 +56,8 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SystemUpdateAlt
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material.icons.filled.BugReport
+import androidx.compose.ui.unit.sp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Badge
@@ -385,7 +387,10 @@ private fun ModsTab(state: UiState, vm: MainViewModel, openUrl: (String) -> Unit
                 Tag("${state.mods.size - off} activos", Block.Grass)
                 if (off > 0) Tag("$off desactivado${if (off != 1) "s" else ""}", Block.Redstone)
                 Spacer(Modifier.weight(1f))
-                BlockButton(onClick = vm::startRepair, style = BlockStyle.Stone, enabled = !state.scanning && state.busy.isEmpty(),
+                IconButton(onClick = vm::openGameLog, enabled = !state.scanning) {
+                    Icon(Icons.Default.BugReport, "Ver error del juego", tint = Block.Gold)
+                }
+                BlockButton(onClick = { vm.startRepair() }, style = BlockStyle.Stone, enabled = !state.scanning && state.busy.isEmpty(),
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)) {
                     Icon(Icons.Default.Build, null, Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
@@ -460,6 +465,49 @@ private fun ModsTab(state: UiState, vm: MainViewModel, openUrl: (String) -> Unit
         )
     }
     if (state.repairOpen) RepairDialog(state, vm)
+    if (state.logOpen) GameLogDialog(state, vm)
+}
+
+@Composable
+private fun GameLogDialog(state: UiState, vm: MainViewModel) {
+    val r = state.logReport
+    var showRaw by remember { mutableStateOf(false) }
+    AlertDialog(
+        onDismissRequest = vm::closeGameLog,
+        title = { Text("Error del juego") },
+        text = {
+            Column(Modifier.heightIn(max = 480.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                when {
+                    state.logLoading -> { XpBar(); Text("Leyendo el log…", color = Block.Xp) }
+                    r == null -> Text("No encontré logs del juego. Abre Minecraft en PojavLauncher una vez y vuelve aquí si falla.", color = Block.TextDim)
+                    else -> {
+                        val ago = (System.currentTimeMillis() - r.modified) / 60_000
+                        Text("Del ${if (ago < 60) "hace $ago min" else if (ago < 1440) "hace ${ago / 60} h" else "hace ${ago / 1440} días"} · ${r.fileName}",
+                            style = MaterialTheme.typography.bodySmall, color = Block.TextDim)
+                        if (r.findings.isEmpty()) Text("No veo errores conocidos en el último log.", color = Block.Xp)
+                        r.findings.forEach { f ->
+                            BlockCard(Modifier.fillMaxWidth()) {
+                                Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                    Text(f.title, style = MaterialTheme.typography.titleSmall.copy(fontFamily = FontFamily.Default), color = Block.Text)
+                                    Text(f.detail, style = MaterialTheme.typography.bodySmall, color = Block.TextDim)
+                                }
+                            }
+                        }
+                        TextButton(onClick = { showRaw = !showRaw }) { Text(if (showRaw) "Ocultar detalle" else "Ver detalle técnico") }
+                        if (showRaw) Text(r.excerpt, style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace, fontSize = 10.sp),
+                            color = Block.TextDim)
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            if (r != null) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TextButton(onClick = vm::shareGameLog) { Text("Compartir") }
+                BlockButton(onClick = vm::repairFromLog) { Text("Reparar") }
+            }
+        },
+        dismissButton = { TextButton(onClick = vm::closeGameLog) { Text("Cerrar") } },
+    )
 }
 
 @Composable

@@ -85,3 +85,24 @@ class RepairRulesTest {
         assertEquals(false, JarInfo.of("<html>error</html>".toByteArray()).valid)
     }
 }
+
+class GameLogsTest {
+    @Test fun forgeMissingDependency() {
+        val log = """
+            [main/ERROR] [net.minecraftforge.fml.loading.ModSorter/LOADING]: Missing or unsupported mandatory dependencies:
+            	Mod ID: 'alexscaves', Requested by: 'benstitans', Expected range: '[2.0,)', Actual version: '[MISSING]'
+            	Mod ID: 'citadel', Requested by: 'alexscaves', Expected range: '[2.6.0,)', Actual version: '2.5.0'
+        """.trimIndent()
+        val f = com.pojavmods.manager.data.GameLogs.analyze(log)
+        assertEquals("alexscaves", f[0].missingModId)
+        assertEquals("benstitans", f[0].requester)
+        assertTrue(f[1].title.contains("otra versión"))
+    }
+
+    @Test fun outOfMemoryAndCrashDescription() {
+        val f = com.pojavmods.manager.data.GameLogs.analyze("java.lang.OutOfMemoryError: Java heap space\nDescription: Initializing game")
+        assertEquals("Se quedó sin memoria", f.single().title)
+        val g = com.pojavmods.manager.data.GameLogs.analyze("---- Minecraft Crash Report ----\nDescription: Rendering overlay\n")
+        assertTrue(g.single().title.contains("Rendering overlay"))
+    }
+}
