@@ -1,0 +1,616 @@
+package com.pojavmods.manager.ui
+
+import android.content.Intent
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.TabRowDefaults
+import androidx.compose.material3.TabRowDefaults.tabIndicatorOffset
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.style.TextAlign
+import com.pojavmods.manager.R
+import android.net.Uri
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Extension
+import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.SystemUpdateAlt
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.Badge
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExposedDropdownMenuBox
+import androidx.compose.material3.ExposedDropdownMenuDefaults
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MenuAnchorType
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRow
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import coil.compose.AsyncImage
+import com.pojavmods.manager.data.InstalledMod
+import com.pojavmods.manager.data.Installation
+import com.pojavmods.manager.data.Loader
+import com.pojavmods.manager.data.ModHit
+import com.pojavmods.manager.data.Source
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun App(vm: MainViewModel = viewModel()) {
+    val state by vm.state.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    val snackbar = remember { SnackbarHostState() }
+    var showSettings by rememberSaveable { mutableStateOf(false) }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri != null) vm.onFolderPicked(uri)
+    }
+    val openUrl = { url: String -> context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
+
+    LaunchedEffect(state.message) {
+        val msg = state.message ?: return@LaunchedEffect
+        val url = state.manualUrl
+        val r = snackbar.showSnackbar(msg, actionLabel = if (url != null) "Abrir web" else null,
+            withDismissAction = true, duration = SnackbarDuration.Long)
+        if (r == SnackbarResult.ActionPerformed && url != null) openUrl(url)
+        vm.consumeMessage()
+    }
+
+    val current = state.current
+    BackHandler(enabled = current != null) { vm.closeInstallation() }
+
+    Scaffold(
+        containerColor = Block.Deepslate,
+        topBar = {
+            Column {
+            TopAppBar(
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = Block.StoneDark, titleContentColor = Block.Text,
+                    navigationIconContentColor = Block.Text, actionIconContentColor = Block.Text),
+                title = {
+                    Text(current?.name ?: "Mods para Pojav", maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        style = MaterialTheme.typography.titleLarge)
+                },
+                navigationIcon = {
+                    if (current != null) IconButton(onClick = vm::closeInstallation) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, "Volver")
+                    }
+                },
+                actions = {
+                    IconButton(onClick = { if (current != null) vm.scan() else vm.refreshInstallations() }) {
+                        Icon(Icons.Default.Refresh, "Recargar")
+                    }
+                    IconButton(onClick = { showSettings = true }) { Icon(Icons.Default.Settings, "Ajustes") }
+                },
+            )
+            GrassEdge()
+            }
+        },
+        snackbarHost = { SnackbarHost(snackbar) },
+    ) { padding ->
+        Box(Modifier.padding(padding).fillMaxSize()) {
+            when {
+                state.folderName == null -> SetupScreen(state.folderError) { picker.launch(null) }
+                current == null -> InstallationsScreen(state, vm)
+                else -> InstallationScreen(state, vm, openUrl)
+            }
+        }
+    }
+
+    state.appUpdate?.let { r ->
+        AlertDialog(
+            onDismissRequest = { if (state.appUpdateProgress == null) vm.dismissAppUpdate() },
+            containerColor = Block.Stone,
+            shape = RectangleShape,
+            icon = { Image(painterResource(R.drawable.block_grass), null, Modifier.size(48.dp)) },
+            title = { Text("¡Nueva versión ${r.version}!", style = MaterialTheme.typography.titleLarge.copy(fontFamily = FontFamily.Default)) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Tienes la ${com.pojavmods.manager.data.AppUpdater.currentVersion}.", color = Block.TextDim)
+                    if (r.notes.isNotBlank()) Text(r.notes, color = Block.Text, maxLines = 12, overflow = TextOverflow.Ellipsis)
+                    state.appUpdateProgress?.let { p ->
+                        androidx.compose.material3.LinearProgressIndicator(
+                            progress = { p }, modifier = Modifier.fillMaxWidth().height(8.dp).border(1.dp, Color.Black, RectangleShape),
+                            color = Block.Xp, trackColor = Block.StoneDark, strokeCap = androidx.compose.ui.graphics.StrokeCap.Butt, gapSize = 0.dp,
+                            drawStopIndicator = {})
+                    }
+                }
+            },
+            confirmButton = {
+                BlockButton(onClick = vm::installAppUpdate, enabled = state.appUpdateProgress == null) {
+                    Icon(Icons.Default.Download, null, Modifier.size(16.dp)); Spacer(Modifier.width(6.dp)); Text("Actualizar")
+                }
+            },
+            dismissButton = { TextButton(onClick = vm::dismissAppUpdate, enabled = state.appUpdateProgress == null) { Text("Después") } },
+        )
+    }
+
+    if (showSettings) {
+        SettingsDialog(
+            state = state,
+            onDismiss = { showSettings = false },
+            onSaveKey = vm::setCurseForgeKey,
+            onChangeFolder = { showSettings = false; picker.launch(null) },
+            onCheckUpdate = { showSettings = false; vm.checkAppUpdate(silent = false) },
+            openUrl = openUrl,
+        )
+    }
+}
+
+@Composable
+private fun SetupScreen(error: String?, onPick: () -> Unit) {
+    Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        Text("Conecta la carpeta de PojavLauncher", style = MaterialTheme.typography.headlineSmall)
+        Text("Android no deja que una app escriba en la carpeta de otra, pero PojavLauncher la comparte. Hay que darle permiso una vez:")
+        Text("1. Toca «Elegir carpeta».\n" +
+            "2. En el selector, abre el menú lateral (☰) y elige PojavLauncher.\n" +
+            "3. Quédate en la carpeta principal (la que contiene .minecraft) y toca «Usar esta carpeta» → «Permitir».")
+        Text("Si PojavLauncher no aparece en el menú, ábrelo una vez y vuelve.",
+            style = MaterialTheme.typography.bodySmall)
+        if (error != null) Text(error, color = MaterialTheme.colorScheme.error)
+        Image(painterResource(R.drawable.block_grass), null, Modifier.size(72.dp).align(Alignment.CenterHorizontally))
+        BlockButton(onClick = onPick, modifier = Modifier.fillMaxWidth()) {
+            Icon(Icons.Default.Folder, null)
+            Spacer(Modifier.width(8.dp))
+            Text("Elegir carpeta")
+        }
+    }
+}
+
+// ---- Installations list ---------------------------------------------------------------------
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun InstallationsScreen(state: UiState, vm: MainViewModel) {
+    LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        item {
+            Text("Instalaciones", style = MaterialTheme.typography.titleLarge, color = Block.Text)
+            Text("Cada una tiene su propia carpeta de mods. Toca una para ver sus mods.", style = MaterialTheme.typography.bodySmall,
+                color = Block.TextDim)
+        }
+        if (state.loadingInstallations && state.installations.isEmpty()) item { XpBar() }
+        items(state.installations, key = { it.key }) { inst -> InstallationCard(inst) { vm.openInstallation(inst) } }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun InstallationCard(inst: Installation, onClick: () -> Unit) {
+    BlockCard(Modifier.fillMaxWidth(), onClick = onClick) {
+        Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+            Image(painterResource(R.drawable.block_grass), null, Modifier.size(52.dp))
+            Spacer(Modifier.width(14.dp))
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(inst.name, style = MaterialTheme.typography.titleMedium, color = Block.Text,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (inst.profiles.isEmpty()) {
+                    Text("Sin perfil asociado", style = MaterialTheme.typography.bodySmall, color = Block.TextDim)
+                } else {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        inst.profiles.forEach { p -> Tag(p.label, p.loader.color()) }
+                    }
+                }
+                Text(inst.path.joinToString("/").ifBlank { "." }, style = MaterialTheme.typography.bodySmall, color = Block.TextDim)
+            }
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text("${inst.modCount}", style = MaterialTheme.typography.titleLarge.copy(fontFamily = FontFamily.Default), color = Block.Xp)
+                Text("mods", style = MaterialTheme.typography.labelLarge, color = Block.TextDim)
+            }
+        }
+    }
+}
+
+// ---- One installation -----------------------------------------------------------------------
+
+@Composable
+private fun InstallationScreen(state: UiState, vm: MainViewModel, openUrl: (String) -> Unit) {
+    var tab by rememberSaveable { mutableIntStateOf(0) }
+    Column(Modifier.fillMaxSize()) {
+        FiltersBar(state, vm)
+        TabRow(selectedTabIndex = tab, containerColor = Block.StoneDark, contentColor = Block.Text,
+            indicator = { pos -> TabRowDefaults.SecondaryIndicator(Modifier.tabIndicatorOffset(pos[tab]), height = 4.dp, color = Block.Xp) }) {
+            Tab(selected = tab == 0, onClick = { tab = 0 }, text = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Mods (${state.mods.size})", style = MaterialTheme.typography.labelLarge.copy(fontFamily = FontFamily.Default))
+                    if (state.updatable.isNotEmpty()) {
+                        Spacer(Modifier.width(6.dp))
+                        Tag("${state.updatable.size}", Block.Gold)
+                    }
+                }
+            })
+            Tab(selected = tab == 1, onClick = {
+                tab = 1
+                if (state.results.isEmpty() && !state.searching) vm.search(true)
+            }, text = { Text("Agregar", style = MaterialTheme.typography.labelLarge) })
+        }
+        if (tab == 0) ModsTab(state, vm, openUrl) else SearchTab(state, vm, openUrl)
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun FiltersBar(state: UiState, vm: MainViewModel) {
+    val focus = LocalFocusManager.current
+    val inst = state.current ?: return
+    Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (inst.profiles.size > 1) {
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                items(inst.profiles) { p ->
+                    BlockButton(onClick = { vm.selectProfile(p) },
+                        style = if (state.profile == p) BlockStyle.Grass else BlockStyle.Stone,
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)) { Text(p.label, maxLines = 1) }
+                }
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedTextField(
+                value = state.mcVersion,
+                onValueChange = vm::setMcVersion,
+                label = { Text("Minecraft") },
+                placeholder = { Text("1.20.1") },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                keyboardActions = KeyboardActions(onDone = { focus.clearFocus(); vm.applyFilters() }),
+                modifier = Modifier.weight(1f),
+            )
+            var open by remember { mutableStateOf(false) }
+            ExposedDropdownMenuBox(expanded = open, onExpandedChange = { open = it }, modifier = Modifier.weight(1f)) {
+                OutlinedTextField(
+                    value = state.loader?.label ?: "Cualquiera",
+                    onValueChange = {},
+                    readOnly = true,
+                    label = { Text("Loader") },
+                    trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(open) },
+                    singleLine = true,
+                    modifier = Modifier.menuAnchor(MenuAnchorType.PrimaryNotEditable),
+                )
+                ExposedDropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+                    (listOf<Loader?>(null) + Loader.entries).forEach { l ->
+                        DropdownMenuItem(text = { Text(l?.label ?: "Cualquiera") }, onClick = { open = false; vm.setLoader(l) })
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ModsTab(state: UiState, vm: MainViewModel, openUrl: (String) -> Unit) {
+    var toDelete by remember { mutableStateOf<InstalledMod?>(null) }
+    Column(Modifier.fillMaxSize()) {
+    Column(Modifier.padding(horizontal = 16.dp).padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (state.scanning) {
+            XpBar()
+            state.scanStatus?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Block.Xp) }
+        }
+        state.scanWarning?.let { w -> Text(w, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
+        if (state.mods.isNotEmpty()) {
+            val off = state.mods.count { !it.enabled }
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Tag("${state.mods.size - off} activos", Block.Grass)
+                if (off > 0) Tag("$off desactivado${if (off != 1) "s" else ""}", Block.Redstone)
+            }
+        }
+        if (state.updatable.isNotEmpty()) {
+            BlockCard(Modifier.fillMaxWidth(), face = Block.DirtDark) {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("★ ${state.updatable.size} con actualización", modifier = Modifier.weight(1f),
+                        style = MaterialTheme.typography.titleMedium.copy(fontFamily = FontFamily.Default), color = Block.Gold)
+                    BlockButton(onClick = vm::updateAll, style = BlockStyle.Gold, enabled = state.busy.isEmpty()) { Text("Actualizar todo") }
+                }
+            }
+        }
+    }
+    LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (!state.scanning && state.mods.isEmpty()) item {
+            Text("Esta instalación no tiene mods. Ve a «Agregar».", color = Block.TextDim)
+        }
+        items(state.mods, key = { it.fileName }) { mod ->
+            InstalledModCard(
+                mod = mod,
+                busy = state.busy[mod.fileName],
+                onToggle = { vm.toggleMod(mod) },
+                onDelete = { toDelete = mod },
+                onUpdate = { vm.update(mod) },
+                onOpen = mod.pageUrl?.let { url -> { openUrl(url) } },
+            )
+        }
+    }
+    }
+    toDelete?.let { mod ->
+        AlertDialog(
+            onDismissRequest = { toDelete = null },
+            title = { Text("¿Borrar ${mod.name}?") },
+            text = { Text(mod.fileName) },
+            confirmButton = { BlockButton(onClick = { vm.deleteMod(mod); toDelete = null }, style = BlockStyle.Redstone) { Text("Borrar") } },
+            dismissButton = { TextButton(onClick = { toDelete = null }) { Text("Cancelar") } },
+        )
+    }
+}
+
+@Composable
+private fun InstalledModCard(
+    mod: InstalledMod,
+    busy: String?,
+    onToggle: () -> Unit,
+    onDelete: () -> Unit,
+    onUpdate: () -> Unit,
+    onOpen: (() -> Unit)?,
+) {
+    BlockCard(Modifier.fillMaxWidth().alpha(if (mod.enabled) 1f else 0.6f)) {
+        Column(Modifier.padding(start = 12.dp, end = 4.dp, top = 10.dp, bottom = 10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                ModIcon(mod.iconUrl)
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text(mod.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        color = Block.Text, modifier = if (onOpen != null) Modifier.clickable(onClick = onOpen) else Modifier)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        if (!mod.enabled) Tag("Desactivado", Block.Redstone) else SourceTag(mod.source)
+                        Text(listOfNotNull(mod.version, formatSize(mod.size)).joinToString(" · "),
+                            style = MaterialTheme.typography.bodySmall, color = Block.TextDim, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+                Switch(checked = mod.enabled, onCheckedChange = { onToggle() }, enabled = busy == null,
+                    colors = SwitchDefaults.colors(checkedTrackColor = Block.Grass, checkedThumbColor = Color.White,
+                        uncheckedTrackColor = Block.StoneDark, uncheckedThumbColor = Block.TextDim, uncheckedBorderColor = Color.Black))
+                IconButton(onClick = onDelete, enabled = busy == null) { Icon(Icons.Default.Delete, "Borrar", tint = Block.Redstone) }
+            }
+            when {
+                busy != null -> Column(Modifier.padding(top = 8.dp, end = 8.dp)) {
+                    XpBar()
+                    Text(busy, style = MaterialTheme.typography.bodySmall, color = Block.Xp)
+                }
+                mod.update != null -> Row(Modifier.padding(top = 6.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("★ Nueva: ${mod.update.versionName}", style = MaterialTheme.typography.bodySmall,
+                        color = Block.Gold, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    BlockButton(onClick = onUpdate, style = BlockStyle.Gold, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)) {
+                        Icon(Icons.Default.SystemUpdateAlt, null, Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Actualizar")
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SourceTag(source: Source?) = when (source) {
+    Source.MODRINTH -> Tag("Modrinth", Block.Grass)
+    Source.CURSEFORGE -> Tag("CurseForge", Color(0xFFF16436))
+    null -> Tag("Local", Block.StoneLight)
+}
+
+@Composable
+private fun ModIcon(url: String?) {
+    Box(
+        Modifier.size(48.dp).border(2.dp, Color.Black, RectangleShape).background(Block.StoneDark).padding(2.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (url != null) AsyncImage(model = url, contentDescription = null, modifier = Modifier.fillMaxSize(),
+            filterQuality = FilterQuality.None)
+        else Icon(Icons.Default.Extension, null, tint = Block.TextDim)
+    }
+}
+
+@Composable
+private fun SearchTab(state: UiState, vm: MainViewModel, openUrl: (String) -> Unit) {
+    val focus = LocalFocusManager.current
+    val listState = rememberLazyListState()
+    LaunchedEffect(listState, state.results.size) {
+        snapshotFlow { listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0 }
+            .collect { last -> if (state.results.isNotEmpty() && last >= state.results.size - 4) vm.search(false) }
+    }
+    Column(Modifier.fillMaxSize()) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Source.entries.forEach { s ->
+                BlockButton(onClick = { vm.setSource(s) }, modifier = Modifier.weight(1f),
+                    style = if (state.source == s) BlockStyle.Grass else BlockStyle.Stone) {
+                    Text(s.label, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
+                }
+            }
+        }
+        OutlinedTextField(
+            value = state.query,
+            onValueChange = vm::setQuery,
+            placeholder = { Text("Buscar mods (vacío = más populares)") },
+            leadingIcon = { Icon(Icons.Default.Search, null) },
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+            keyboardActions = KeyboardActions(onSearch = { focus.clearFocus(); vm.search(true) }),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+        )
+        state.searchError?.let {
+            Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(16.dp))
+        }
+        LazyColumn(
+            state = listState,
+            contentPadding = PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier.fillMaxSize(),
+        ) {
+            items(state.results, key = { it.key }) { hit ->
+                ModHitCard(
+                    hit = hit,
+                    installed = hit.key in state.presentKeys,
+                    progress = state.busy[hit.key],
+                    onInstall = { vm.install(hit) },
+                    onOpen = { openUrl(hit.pageUrl) },
+                )
+            }
+            if (state.searching) item { XpBar(Modifier.padding(vertical = 8.dp)) }
+            if (!state.searching && state.results.isEmpty() && state.searchError == null) item {
+                Text("Sin resultados para esta versión y loader.", color = Block.TextDim, modifier = Modifier.padding(8.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun ModHitCard(hit: ModHit, installed: Boolean, progress: String?, onInstall: () -> Unit, onOpen: () -> Unit) {
+    BlockCard(Modifier.fillMaxWidth()) {
+        Row(Modifier.padding(12.dp), verticalAlignment = Alignment.Top) {
+            ModIcon(hit.iconUrl)
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(hit.title, style = MaterialTheme.typography.titleMedium, color = Block.Text, maxLines = 1,
+                    overflow = TextOverflow.Ellipsis, modifier = Modifier.clickable(onClick = onOpen))
+                Text("${hit.author} · ⬇ ${formatCount(hit.downloads)}",
+                    style = MaterialTheme.typography.bodySmall, color = Block.TextDim, maxLines = 1)
+                Text(hit.description, style = MaterialTheme.typography.bodyMedium, color = Block.Text,
+                    maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Spacer(Modifier.height(8.dp))
+                when {
+                    progress != null -> Column {
+                        XpBar()
+                        Text(progress, style = MaterialTheme.typography.bodySmall, color = Block.Xp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    installed -> Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.Check, null, Modifier.size(18.dp), tint = Block.Diamond)
+                        Spacer(Modifier.width(6.dp))
+                        Text("Instalado", style = MaterialTheme.typography.labelLarge, color = Block.Diamond)
+                    }
+                    else -> BlockButton(onClick = onInstall, contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)) {
+                        Icon(Icons.Default.Download, null, Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Instalar")
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingsDialog(
+    state: UiState,
+    onDismiss: () -> Unit,
+    onSaveKey: (String) -> Unit,
+    onChangeFolder: () -> Unit,
+    onCheckUpdate: () -> Unit,
+    openUrl: (String) -> Unit,
+) {
+    var key by remember { mutableStateOf(state.curseForgeKey) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = Block.Stone,
+        shape = RectangleShape,
+        title = { Text("Ajustes", style = MaterialTheme.typography.titleLarge) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("Carpeta: ${state.folderName ?: "sin elegir"}", style = MaterialTheme.typography.bodyMedium)
+                BlockButton(onClick = onChangeFolder, style = BlockStyle.Stone) { Text("Cambiar carpeta") }
+                Text("API key de CurseForge", fontWeight = FontWeight.SemiBold)
+                Text("Sirve para buscar en CurseForge y reconocer y actualizar los mods que vienen de ahí. Es gratis: créala en la consola de CurseForge para desarrolladores. Se guarda solo en este teléfono.",
+                    style = MaterialTheme.typography.bodySmall)
+                TextButton(onClick = { openUrl("https://console.curseforge.com/") }) { Text("Abrir console.curseforge.com") }
+                OutlinedTextField(
+                    value = key,
+                    onValueChange = { key = it },
+                    label = { Text("API key") },
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Text("App", fontWeight = FontWeight.SemiBold)
+                Text("Versión ${com.pojavmods.manager.data.AppUpdater.currentVersion}", style = MaterialTheme.typography.bodySmall)
+                BlockButton(onClick = onCheckUpdate, style = BlockStyle.Stone) { Text("Buscar actualizaciones") }
+            }
+        },
+        confirmButton = { BlockButton(onClick = { onSaveKey(key); onDismiss() }) { Text("Guardar") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cerrar") } },
+    )
+}
+
+private fun formatCount(n: Long): String = when {
+    n >= 1_000_000 -> "%.1f M".format(n / 1_000_000.0)
+    n >= 1_000 -> "%.1f k".format(n / 1_000.0)
+    else -> n.toString()
+}
+
+private fun formatSize(b: Long): String = when {
+    b >= 1_048_576 -> "%.1f MB".format(b / 1_048_576.0)
+    else -> "%.0f KB".format(b / 1024.0)
+}

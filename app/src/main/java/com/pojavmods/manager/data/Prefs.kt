@@ -1,0 +1,48 @@
+package com.pojavmods.manager.data
+
+import android.content.Context
+import android.net.Uri
+import org.json.JSONObject
+
+class Prefs(context: Context) {
+    private val sp = context.getSharedPreferences("prefs", Context.MODE_PRIVATE)
+
+    var treeUri: Uri?
+        get() = sp.getString("tree", null)?.let(Uri::parse)
+        set(v) = sp.edit().putString("tree", v?.toString()).apply()
+
+    var curseForgeKey: String
+        get() = sp.getString("cf_key", "") ?: ""
+        set(v) = sp.edit().putString("cf_key", v.trim()).apply()
+
+    var source: Source
+        get() = runCatching { Source.valueOf(sp.getString("source", "")!!) }.getOrDefault(Source.MODRINTH)
+        set(v) = sp.edit().putString("source", v.name).apply()
+
+    /** mc version and loader chosen by hand for an installation, when its profile doesn't say. */
+    fun override(path: List<String>): Pair<String?, Loader?> {
+        val s = sp.getString("override:" + path.joinToString("/"), null) ?: return null to null
+        val (mc, l) = s.split("|", limit = 2).let { it[0] to it.getOrNull(1) }
+        return mc.ifBlank { null } to l?.let { runCatching { Loader.valueOf(it) }.getOrNull() }
+    }
+
+    fun setOverride(path: List<String>, mc: String?, loader: Loader?) =
+        sp.edit().putString("override:" + path.joinToString("/"), "${mc ?: ""}|${loader?.name ?: ""}").apply()
+
+    /** fileName → "SOURCE:projectId" for mods installed by this app, per game folder. */
+    fun manifest(path: List<String>): Map<String, String> {
+        val json = sp.getString(manifestKey(path), null) ?: return emptyMap()
+        val o = JSONObject(json)
+        return o.keys().asSequence().associateWith { o.getString(it) }
+    }
+
+    fun recordInstall(path: List<String>, fileName: String, sourceKey: String) = edit(path) { it[fileName] = sourceKey }
+    fun forget(path: List<String>, fileName: String) = edit(path) { it.remove(fileName) }
+
+    private fun edit(path: List<String>, f: (MutableMap<String, String>) -> Unit) {
+        val m = manifest(path).toMutableMap().also(f)
+        sp.edit().putString(manifestKey(path), JSONObject(m as Map<*, *>).toString()).apply()
+    }
+
+    private fun manifestKey(path: List<String>) = "manifest:" + path.joinToString("/")
+}

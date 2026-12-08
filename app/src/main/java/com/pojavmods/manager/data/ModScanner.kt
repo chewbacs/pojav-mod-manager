@@ -1,0 +1,80 @@
+package com.pojavmods.manager.data
+
+/** Lists an installation's mods, identifies them on Modrinth/CurseForge and finds updates. */
+class ModScanner(
+    private val folder: GameFolder,
+    private val prefs: Prefs,
+    private val curseForge: CurseForgeApi?,
+) {
+    fun scan(inst: Installation, mc: String?, loader: Loader?, progress: (String) -> Unit): Pair<List<InstalledMod>, String?> {
+        val docs = folder.listJars(inst.path)
+        val infos = docs.mapIndexed { i, doc ->
+            progress("Analizando mods ${i + 1}/${docs.size}…")
+            doc to runCatching { JarInfo.of(folder.readBytes(doc)) }.getOrNull()
+        }
+        val manifest = prefs.manifest(inst.path)
+        var mods = infos.map { (doc, info) ->
+            val fileName = doc.name!!
+            val base = fileName.removeSuffix(".disabled").removeSuffix(".jar")
+            val known = manifest[fileName]?.split(":", limit = 2)
+            InstalledMod(
+                fileName = fileName,
+                size = doc.length(),
+                enabled = fileName.endsWith(".jar"),
+                name = info?.name ?: base,
+                version = info?.version,
+                source = known?.let { runCatching { Source.valueOf(it[0]) }.getOrNull() },
+                projectId = known?.getOrNull(1),
+            )
+        }
+        val byFile = infos.associate { (doc, info) -> doc.name!! to info }
+        var warning: String? = null
+        val canUpdate = mc != null && loader != null
+
+        // Modrinth: identify by sha1, then ask for newer compatible versions.
+        try {
+            progress("Consultando Modrinth…")
+            val hashes = byFile.values.mapNotNull { it?.sha1 }
+            val ids = ModrinthApi.identify(hashes)
+            val updates = if (canUpdate) ModrinthApi.updates(ids.keys.toList(), mc!!, loader!!) else emptyMap()
+            val projects = ModrinthApi.projects(ids.values.map { it.first }.toSet())
+            mods = mods.map { m ->
+                val sha1 = byFile[m.fileName]?.sha1 ?: return@map m
+                val (pid, ver) = ids[sha1] ?: return@map m
+                val p = projects[pid]
+                m.copy(source = Source.MODRINTH, projectId = pid, name = p?.title ?: m.name,
+                    version = ver.ifBlank { m.version }, iconUrl = p?.iconUrl, pageUrl = p?.pageUrl, update = updates[sha1])
+            }
+        } catch (e: Exception) {
+            warning = "No se pudo consultar Modrinth: ${e.message}"
+        }
+
+        // CurseForge: the rest, by fingerprint.
+        val pending = mods.filter { it.pageUrl == null }
+        val cf = curseForge
+        if (cf != null && pending.isNotEmpty()) try {
+            progress("Consultando CurseForge…")
+            val fps = pending.mapNotNull { byFile[it.fileName]?.fingerprint }
+            val matches = cf.identify(fps)
+            val cfMods = cf.mods(matches.values.map { it.modId }.toSet())
+            mods = mods.map { m ->
+                if (m !in pending) return@map m
+                val match = byFile[m.fileName]?.fingerprint?.let { matches[it] } ?: return@map m
+                val info = cfMods[match.modId]
+                val update = if (canUpdate) runCatching {
+                    cf.bestFile(match.modId, mc, loader)
+                        ?.takeIf { it.fileId != match.fileId && it.date > match.date }
+                }.getOrNull() else null
+                m.copy(source = Source.CURSEFORGE, projectId = match.modId, name = info?.name ?: m.name,
+                    iconUrl = info?.logoUrl, pageUrl = info?.pageUrl, update = update)
+            }
+        } catch (e: Exception) {
+            warning = (warning?.let { "$it. " } ?: "") + "No se pudo consultar CurseForge: ${e.message}"
+        }
+
+        if (!canUpdate && warning == null) {
+            warning = "Indica versión de Minecraft y loader para buscar actualizaciones."
+        }
+        return mods.sortedWith(compareBy({ it.update == null }, { it.name.lowercase() })) to warning
+    }
+}

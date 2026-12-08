@@ -1,0 +1,401 @@
+package com.pojavmods.manager.ui
+
+import android.app.Application
+import android.content.Intent
+import android.net.Uri
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.pojavmods.manager.data.AppUpdater
+import com.pojavmods.manager.data.CurseForgeApi
+import com.pojavmods.manager.data.GameFolder
+import com.pojavmods.manager.data.HttpException
+import com.pojavmods.manager.data.InstalledMod
+import com.pojavmods.manager.data.Installation
+import com.pojavmods.manager.data.Installer
+import com.pojavmods.manager.data.Loader
+import com.pojavmods.manager.data.ManualDownloadException
+import com.pojavmods.manager.data.ModHit
+import com.pojavmods.manager.data.ModScanner
+import com.pojavmods.manager.data.ModrinthApi
+import com.pojavmods.manager.data.Prefs
+import com.pojavmods.manager.data.ProfileInfo
+import com.pojavmods.manager.data.Source
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+data class UiState(
+    val folderName: String? = null,
+    val folderError: String? = null,
+    val installations: List<Installation> = emptyList(),
+    val loadingInstallations: Boolean = false,
+    // Selected installation (null = list screen)
+    val current: Installation? = null,
+    val profile: ProfileInfo? = null,
+    val mcVersion: String = "",
+    val loader: Loader? = null,
+    val mods: List<InstalledMod> = emptyList(),
+    val scanning: Boolean = false,
+    val scanStatus: String? = null,
+    val scanWarning: String? = null,
+    val busy: Map<String, String> = emptyMap(),
+    // Search
+    val source: Source = Source.MODRINTH,
+    val curseForgeKey: String = "",
+    val query: String = "",
+    val results: List<ModHit> = emptyList(),
+    val searching: Boolean = false,
+    val endReached: Boolean = false,
+    val searchError: String? = null,
+    val message: String? = null,
+    val manualUrl: String? = null,
+    // Self-update
+    val appUpdate: AppUpdater.Release? = null,
+    val appUpdateProgress: Float? = null,
+) {
+    val presentKeys: Set<String> get() = mods.mapNotNull { it.key }.toSet()
+    val updatable: List<InstalledMod> get() = mods.filter { it.update != null }
+}
+
+class MainViewModel(app: Application) : AndroidViewModel(app) {
+    private val prefs = Prefs(app)
+    private var folder: GameFolder? = null
+    private var searchJob: Job? = null
+    private var scanJob: Job? = null
+
+    private val _state = MutableStateFlow(UiState(source = prefs.source, curseForgeKey = prefs.curseForgeKey))
+    val state: StateFlow<UiState> = _state
+
+    init {
+        prefs.treeUri?.let { uri ->
+            val granted = app.contentResolver.persistedUriPermissions.any { it.uri == uri && it.isWritePermission }
+            if (granted) openFolder(uri) else prefs.treeUri = null
+        }
+        checkAppUpdate(silent = true)
+    }
+
+    // ---- Self-update ------------------------------------------------------------------------
+
+    fun checkAppUpdate(silent: Boolean) {
+        if (!AppUpdater.enabled) {
+            if (!silent) _state.update { it.copy(message = "Esta versión no tiene configurado dónde buscar actualizaciones.") }
+            return
+        }
+        viewModelScope.launch {
+            try {
+                val r = withContext(Dispatchers.IO) { AppUpdater.check() }
+                _state.update { it.copy(appUpdate = r, message = if (r == null && !silent) "Ya tienes la última versión (${AppUpdater.currentVersion})." else it.message) }
+            } catch (e: Exception) {
+                if (!silent) _state.update { it.copy(message = "No se pudo revisar actualizaciones: ${friendly(e)}") }
+            }
+        }
+    }
+
+    fun dismissAppUpdate() = _state.update { it.copy(appUpdate = null, appUpdateProgress = null) }
+
+    fun installAppUpdate() {
+        val r = _state.value.appUpdate ?: return
+        if (_state.value.appUpdateProgress != null) return
+        _state.update { it.copy(appUpdateProgress = 0f) }
+        viewModelScope.launch {
+            try {
+                val app = getApplication<Application>()
+                val apk = withContext(Dispatchers.IO) {
+                    AppUpdater.download(app, r) { p -> _state.update { it.copy(appUpdateProgress = p) } }
+                }
+                if (!AppUpdater.install(app, apk)) {
+                    _state.update { it.copy(message = "Permite «Instalar apps desconocidas» para esta app y toca Actualizar otra vez.") }
+                }
+            } catch (e: Exception) {
+                _state.update { it.copy(message = "No se pudo descargar la actualización: ${friendly(e)}") }
+            } finally {
+                _state.update { it.copy(appUpdateProgress = null) }
+            }
+        }
+    }
+
+    // ---- Folder & installations -------------------------------------------------------------
+
+    fun onFolderPicked(uri: Uri) {
+        val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+        getApplication<Application>().contentResolver.takePersistableUriPermission(uri, flags)
+        prefs.treeUri = uri
+        _state.update { it.copy(current = null) }
+        openFolder(uri)
+    }
+
+    private fun openFolder(uri: Uri) = viewModelScope.launch {
+        try {
+            val f = withContext(Dispatchers.IO) { GameFolder(getApplication(), uri) }
+            folder = f
+            _state.update { it.copy(folderName = f.displayName, folderError = null) }
+            refreshInstallations()
+        } catch (e: Exception) {
+            _state.update { it.copy(folderError = e.message ?: "No se pudo abrir la carpeta") }
+        }
+    }
+
+    fun refreshInstallations() {
+        val f = folder ?: return
+        _state.update { it.copy(loadingInstallations = true) }
+        viewModelScope.launch {
+            val list = runCatching { withContext(Dispatchers.IO) { f.detectInstallations() } }
+                .onFailure { e -> _state.update { it.copy(message = friendly(e)) } }
+                .getOrDefault(emptyList())
+            _state.update { it.copy(installations = list, loadingInstallations = false) }
+        }
+    }
+
+    fun openInstallation(inst: Installation) {
+        val (mcOverride, loaderOverride) = prefs.override(inst.path)
+        val profile = inst.mainProfile
+        _state.update {
+            it.copy(
+                current = inst, profile = profile,
+                mcVersion = mcOverride ?: profile?.mcVersion ?: "",
+                loader = loaderOverride ?: profile?.loader,
+                mods = emptyList(), results = emptyList(), query = "", scanWarning = null,
+            )
+        }
+        scan()
+    }
+
+    fun closeInstallation() {
+        scanJob?.cancel()
+        searchJob?.cancel()
+        _state.update { it.copy(current = null, mods = emptyList(), results = emptyList(), scanning = false) }
+        refreshInstallations()
+    }
+
+    fun selectProfile(p: ProfileInfo) {
+        _state.update { it.copy(profile = p, mcVersion = p.mcVersion ?: it.mcVersion, loader = p.loader ?: it.loader) }
+        saveOverride()
+        scan()
+    }
+
+    fun setMcVersion(v: String) = _state.update { it.copy(mcVersion = v.trim()) }
+
+    fun applyFilters() {
+        saveOverride()
+        scan()
+        search(reset = true)
+    }
+
+    fun setLoader(l: Loader?) {
+        _state.update { it.copy(loader = l) }
+        applyFilters()
+    }
+
+    private fun saveOverride() {
+        val s = _state.value
+        s.current?.let { prefs.setOverride(it.path, s.mcVersion.ifBlank { null }, s.loader) }
+    }
+
+    // ---- Installed mods ---------------------------------------------------------------------
+
+    private fun cfApi(): CurseForgeApi? = _state.value.curseForgeKey.takeIf { it.isNotBlank() }?.let(::CurseForgeApi)
+
+    fun scan() {
+        val f = folder ?: return
+        val s = _state.value
+        val inst = s.current ?: return
+        scanJob?.cancel()
+        _state.update { it.copy(scanning = true, scanStatus = "Leyendo mods…") }
+        scanJob = viewModelScope.launch {
+            try {
+                val (mods, warning) = withContext(Dispatchers.IO) {
+                    ModScanner(f, prefs, cfApi()).scan(inst, s.mcVersion.ifBlank { null }, s.loader) { msg ->
+                        _state.update { it.copy(scanStatus = msg) }
+                    }
+                }
+                _state.update { it.copy(mods = mods, scanWarning = warning, scanning = false, scanStatus = null) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _state.update { it.copy(scanning = false, scanStatus = null, scanWarning = friendly(e)) }
+            }
+        }
+    }
+
+    fun update(mod: InstalledMod) = runUpdates(listOf(mod))
+    fun updateAll() = runUpdates(_state.value.updatable)
+
+    private fun runUpdates(mods: List<InstalledMod>) {
+        val f = folder ?: return
+        val s = _state.value
+        val inst = s.current ?: return
+        if (mods.isEmpty()) return
+        _state.update { it.copy(busy = it.busy + mods.associate { m -> m.fileName to "En cola…" }) }
+        viewModelScope.launch {
+            val failed = mutableListOf<String>()
+            var manualUrl: String? = null
+            var deps = 0
+            var ok = 0
+            for (mod in mods) {
+                try {
+                    val r = withContext(Dispatchers.IO) {
+                        Installer(f, prefs, cfApi()).update(mod, inst.path, s.mcVersion.ifBlank { null }, s.loader, s.presentKeys) { msg ->
+                            _state.update { it.copy(busy = it.busy + (mod.fileName to msg)) }
+                        }
+                    }
+                    deps += r.installed.size - 1
+                    ok++
+                    if (r.warnings.isNotEmpty()) failed += r.warnings
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: ManualDownloadException) {
+                    failed += "${mod.name} (descarga manual)"
+                    manualUrl = e.pageUrl
+                } catch (e: Exception) {
+                    failed += "${mod.name}: ${friendly(e)}"
+                } finally {
+                    _state.update { it.copy(busy = it.busy - mod.fileName) }
+                }
+            }
+            val msg = buildString {
+                append(if (mods.size == 1) "${mods[0].name}: " else "")
+                append(if (ok > 0) "$ok actualizado${if (ok != 1) "s" else ""}" else "Nada actualizado")
+                if (deps > 0) append(" (+$deps dependencia${if (deps != 1) "s" else ""})")
+                if (failed.isNotEmpty()) append(". Problemas: " + failed.joinToString("; "))
+            }
+            _state.update { it.copy(message = msg, manualUrl = manualUrl) }
+            scan()
+        }
+    }
+
+    fun deleteMod(mod: InstalledMod) = modifyMod(mod) { path ->
+        val doc = folder!!.findMod(path, mod.fileName) ?: error("${mod.fileName} ya no está")
+        if (!doc.delete()) error("No se pudo borrar ${mod.fileName}")
+        prefs.forget(path, mod.fileName)
+    }
+
+    fun toggleMod(mod: InstalledMod) = modifyMod(mod) { path ->
+        val doc = folder!!.findMod(path, mod.fileName) ?: error("${mod.fileName} ya no está")
+        val newName = if (mod.enabled) mod.fileName + ".disabled" else mod.fileName.removeSuffix(".disabled")
+        if (!doc.renameTo(newName)) error("No se pudo renombrar ${mod.fileName}")
+        prefs.manifest(path)[mod.fileName]?.let { key ->
+            prefs.forget(path, mod.fileName)
+            prefs.recordInstall(path, newName, key)
+        }
+        _state.update { s ->
+            s.copy(mods = s.mods.map { if (it.fileName == mod.fileName) it.copy(fileName = newName, enabled = !mod.enabled) else it })
+        }
+    }
+
+    private fun modifyMod(mod: InstalledMod, op: (List<String>) -> Unit) {
+        val inst = _state.value.current ?: return
+        viewModelScope.launch {
+            try {
+                withContext(Dispatchers.IO) { op(inst.path) }
+                if (_state.value.mods.any { it.fileName == mod.fileName }) {
+                    _state.update { s -> s.copy(mods = s.mods.filterNot { it.fileName == mod.fileName }) }
+                }
+            } catch (e: Exception) {
+                _state.update { it.copy(message = friendly(e)) }
+            }
+        }
+    }
+
+    // ---- Search & install -------------------------------------------------------------------
+
+    fun setSource(s: Source) {
+        prefs.source = s
+        _state.update { it.copy(source = s) }
+        search(reset = true)
+    }
+
+    fun setQuery(q: String) = _state.update { it.copy(query = q) }
+
+    fun setCurseForgeKey(k: String) {
+        prefs.curseForgeKey = k
+        _state.update { it.copy(curseForgeKey = k.trim()) }
+        if (_state.value.current != null) {
+            scan()
+            if (_state.value.source == Source.CURSEFORGE) search(reset = true)
+        }
+    }
+
+    fun consumeMessage() = _state.update { it.copy(message = null, manualUrl = null) }
+
+    fun search(reset: Boolean) {
+        val s = _state.value
+        if (s.current == null) return
+        if (!reset && (s.searching || s.endReached)) return
+        searchJob?.cancel()
+        if (s.source == Source.CURSEFORGE && s.curseForgeKey.isBlank()) {
+            _state.update {
+                it.copy(results = emptyList(), searching = false, endReached = true,
+                    searchError = "Para buscar en CurseForge pon tu API key en Ajustes (⚙).")
+            }
+            return
+        }
+        val offset = if (reset) 0 else s.results.size
+        _state.update {
+            it.copy(searching = true, searchError = null,
+                results = if (reset) emptyList() else it.results, endReached = if (reset) false else it.endReached)
+        }
+        searchJob = viewModelScope.launch {
+            try {
+                val mc = s.mcVersion.ifBlank { null }
+                val page = withContext(Dispatchers.IO) {
+                    when (s.source) {
+                        Source.MODRINTH -> ModrinthApi.search(s.query, mc, s.loader, offset)
+                        Source.CURSEFORGE -> cfApi()!!.search(s.query, mc, s.loader, offset)
+                    }
+                }
+                _state.update {
+                    val merged = (it.results + page).distinctBy { h -> h.key }
+                    it.copy(results = merged, searching = false, endReached = page.size < 20)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _state.update { it.copy(searching = false, searchError = friendly(e)) }
+            }
+        }
+    }
+
+    fun install(hit: ModHit) {
+        val s = _state.value
+        val f = folder ?: return
+        val inst = s.current ?: return
+        if (hit.key in s.busy) return
+        _state.update { it.copy(busy = it.busy + (hit.key to "Preparando…")) }
+        viewModelScope.launch {
+            try {
+                val result = withContext(Dispatchers.IO) {
+                    Installer(f, prefs, cfApi()).install(
+                        hit.source, hit.id, hit.title, inst.path, s.mcVersion.ifBlank { null }, s.loader, s.presentKeys,
+                    ) { msg -> _state.update { it.copy(busy = it.busy + (hit.key to msg)) } }
+                }
+                val msg = buildString {
+                    append("${hit.title} instalado")
+                    val deps = result.installed.size - 1
+                    if (deps > 0) append(" (+$deps dependencia${if (deps > 1) "s" else ""})")
+                    if (result.installed.isEmpty()) append(" (ya estaba en la carpeta)")
+                    if (result.warnings.isNotEmpty()) append(". Ojo: " + result.warnings.joinToString("; "))
+                }
+                _state.update { it.copy(message = msg) }
+            } catch (e: ManualDownloadException) {
+                _state.update { it.copy(message = "${e.title}: su autor no permite descargarlo desde otras apps. Bájalo desde la web.", manualUrl = e.pageUrl) }
+            } catch (e: Exception) {
+                _state.update { it.copy(message = friendly(e)) }
+            } finally {
+                _state.update { it.copy(busy = it.busy - hit.key) }
+                scan()
+            }
+        }
+    }
+
+    private fun friendly(e: Throwable): String = when {
+        e is HttpException && (e.code == 401 || e.code == 403) -> "CurseForge rechazó la API key. Revísala en Ajustes."
+        e is HttpException -> "El servidor respondió ${e.code}. Prueba de nuevo."
+        e is java.net.UnknownHostException || e is java.net.SocketTimeoutException -> "Sin conexión a internet."
+        else -> e.message ?: e.javaClass.simpleName
+    }
+}
