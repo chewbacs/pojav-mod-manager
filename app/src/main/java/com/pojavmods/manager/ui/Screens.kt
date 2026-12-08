@@ -138,6 +138,17 @@ fun App(vm: MainViewModel = viewModel()) {
         vm.consumeMessage()
     }
 
+    val notifPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
+    LaunchedEffect(Unit) {
+        if (android.os.Build.VERSION.SDK_INT >= 33 && androidx.core.content.ContextCompat.checkSelfPermission(
+                context, android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) notifPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+    }
+    androidx.lifecycle.compose.LifecycleResumeEffect(Unit) {
+        vm.onResume()
+        onPauseOrDispose {}
+    }
+
     val current = state.current
     BackHandler(enabled = current != null) { vm.closeInstallation() }
 

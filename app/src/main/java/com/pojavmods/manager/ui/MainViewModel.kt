@@ -89,11 +89,17 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             try {
                 val r = withContext(Dispatchers.IO) { AppUpdater.check() }
+                prefs.lastUpdateCheck = System.currentTimeMillis()
                 _state.update { it.copy(appUpdate = r, message = if (r == null && !silent) "Ya tienes la última versión (${AppUpdater.currentVersion})." else it.message) }
             } catch (e: Exception) {
                 if (!silent) _state.update { it.copy(message = "No se pudo revisar actualizaciones: ${friendly(e)}") }
             }
         }
+    }
+
+    /** Called when the app comes back to the foreground: re-check if the last check is old. */
+    fun onResume() {
+        if (System.currentTimeMillis() - prefs.lastUpdateCheck > 6 * 60 * 60 * 1000L) checkAppUpdate(silent = true)
     }
 
     fun dismissAppUpdate() = _state.update { it.copy(appUpdate = null, appUpdateProgress = null) }
@@ -355,7 +361,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                _state.update { it.copy(searching = false, searchError = friendly(e)) }
+                val msg = if (s.source == Source.CURSEFORGE && e is HttpException && e.code == 403)
+                    "CurseForge todavía no permite buscar con tu API key (las keys nuevas a veces tardan en habilitar la búsqueda). " +
+                        "Reconocer y actualizar tus mods de CurseForge sí funciona. Mientras tanto, busca en Modrinth."
+                else friendly(e)
+                _state.update { it.copy(searching = false, searchError = msg) }
             }
         }
     }
@@ -393,7 +403,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun friendly(e: Throwable): String = when {
-        e is HttpException && (e.code == 401 || e.code == 403) -> "CurseForge rechazó la API key. Revísala en Ajustes."
+        e is HttpException && e.code == 401 -> "CurseForge rechazó la API key. Revísala en Ajustes."
+        e is HttpException && e.code == 403 -> "CurseForge no permitió esta operación con tu API key (403)."
         e is HttpException -> "El servidor respondió ${e.code}. Prueba de nuevo."
         e is java.net.UnknownHostException || e is java.net.SocketTimeoutException -> "Sin conexión a internet."
         else -> e.message ?: e.javaClass.simpleName

@@ -19,6 +19,15 @@ class Prefs(context: Context) {
         get() = runCatching { Source.valueOf(sp.getString("source", "")!!) }.getOrDefault(Source.MODRINTH)
         set(v) = sp.edit().putString("source", v.name).apply()
 
+    var lastUpdateCheck: Long
+        get() = sp.getLong("last_update_check", 0)
+        set(v) = sp.edit().putLong("last_update_check", v).apply()
+
+    /** Version already announced by notification, so it is not repeated. */
+    var notifiedVersion: String?
+        get() = sp.getString("notified_version", null)
+        set(v) = sp.edit().putString("notified_version", v).apply()
+
     /** mc version and loader chosen by hand for an installation, when its profile doesn't say. */
     fun override(path: List<String>): Pair<String?, Loader?> {
         val s = sp.getString("override:" + path.joinToString("/"), null) ?: return null to null

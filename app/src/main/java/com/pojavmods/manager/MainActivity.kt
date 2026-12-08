@@ -15,6 +15,7 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.dark(0xFF151617.toInt()),
         )
         super.onCreate(savedInstanceState)
+        com.pojavmods.manager.data.UpdateCheckWorker.schedule(applicationContext)
         setContent { BlockTheme { App() } }
     }
 }
