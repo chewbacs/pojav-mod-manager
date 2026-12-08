@@ -1,0 +1,87 @@
+package com.pojavmods.manager
+
+import com.pojavmods.manager.data.JarInfo
+import com.pojavmods.manager.data.Loader
+import com.pojavmods.manager.data.Versions
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.ByteArrayOutputStream
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
+
+class RepairRulesTest {
+    @Test fun mavenRanges() {
+        assertEquals(true, Versions.inMavenRange("1.20.1", "[1.20.1,1.21)"))
+        assertEquals(false, Versions.inMavenRange("1.21.1", "[1.20.1,1.21)"))
+        assertEquals(false, Versions.inMavenRange("1.19.2", "[1.20,)"))
+        assertEquals(true, Versions.inMavenRange("1.20.1", "1.20"))   // bare = recommendation
+        assertEquals(true, Versions.inMavenRange("1.20.1", "[1.20.1]"))
+        assertEquals(true, Versions.inMavenRange("1.20.1", "*"))
+    }
+
+    @Test fun fabricRanges() {
+        assertEquals(true, Versions.inFabricRange("1.20.1", ">=1.20 <1.21"))
+        assertEquals(false, Versions.inFabricRange("1.21", ">=1.20 <1.21"))
+        assertEquals(true, Versions.inFabricRange("1.20.1", "~1.20"))
+        assertEquals(false, Versions.inFabricRange("1.21.1", "~1.20"))
+        assertEquals(true, Versions.inFabricRange("1.20.4", "1.20.x"))
+        assertEquals(false, Versions.inFabricRange("1.20.4", "1.20.1"))
+        assertEquals(true, Versions.inFabricRange("1.20.4", "1.20.1||1.20.4"))
+        assertEquals(null, Versions.inFabricRange("23w45a", ">=1.20"))
+    }
+
+    private fun jar(vararg files: Pair<String, ByteArray>): ByteArray {
+        val bos = ByteArrayOutputStream()
+        ZipOutputStream(bos).use { z -> files.forEach { (n, b) -> z.putNextEntry(ZipEntry(n)); z.write(b); z.closeEntry() } }
+        return bos.toByteArray()
+    }
+
+    @Test fun readsForgeDependencies() {
+        val toml = """
+            modLoader="javafml"
+            loaderVersion="[47,)"
+            [[mods]]
+            modId="benstitans"
+            version="${'$'}{file.jarVersion}"
+            displayName="Ben's Titans"
+            description='''
+            Big [[mods]] = "not real"
+            '''
+            [[dependencies.benstitans]]
+                modId="alexscaves"
+                mandatory=true
+                versionRange="[2.0,)"
+                side="BOTH"
+            [[dependencies.benstitans]]
+                modId="jei"
+                mandatory=false
+            [[dependencies.benstitans]]
+                modId="minecraft"
+                mandatory=true
+                versionRange="[1.20.1,1.21)"
+        """.trimIndent()
+        val info = JarInfo.of(jar("META-INF/mods.toml" to toml.toByteArray(), "META-INF/MANIFEST.MF" to "Implementation-Version: 1.3\n".toByteArray()))
+        assertEquals("benstitans", info.mainId)
+        assertEquals("1.3", info.version)
+        assertEquals(setOf(Loader.FORGE), info.loaders)
+        assertEquals(listOf("alexscaves", "minecraft"), info.deps.map { it.modId })
+        assertTrue(info.valid)
+    }
+
+    @Test fun readsFabricWithNestedJars() {
+        val inner = jar("fabric.mod.json" to """{"id":"fabric-api-base","version":"0.4"}""".toByteArray())
+        val outer = jar(
+            "fabric.mod.json" to """{"id":"fabric-api","version":"0.92","provides":["fabric"],"depends":{"fabricloader":">=0.14","minecraft":["1.20","1.20.1"]}}""".toByteArray(),
+            "META-INF/jars/base.jar" to inner,
+        )
+        val info = JarInfo.of(outer)
+        assertTrue(info.provided.keys.containsAll(listOf("fabric-api", "fabric", "fabric-api-base")))
+        assertEquals("1.20||1.20.1", info.deps.first { it.modId == "minecraft" }.range)
+    }
+
+    @Test fun brokenFileIsInvalid() {
+        assertEquals(false, JarInfo.of(ByteArray(0)).valid)
+        assertEquals(false, JarInfo.of("<html>error</html>".toByteArray()).valid)
+    }
+}

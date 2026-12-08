@@ -8,7 +8,7 @@ class CurseForgeApi(private val apiKey: String) {
     private val headers get() = mapOf("x-api-key" to apiKey)
 
     data class Mod(val id: String, val name: String, val logoUrl: String?, val pageUrl: String)
-    data class Match(val modId: String, val fileId: String, val fileName: String, val date: String)
+    data class Match(val modId: String, val fileId: String, val fileName: String, val date: String, val requires: List<String> = emptyList())
 
     private companion object {
         const val MINECRAFT = 432
@@ -64,9 +64,21 @@ class CurseForgeApi(private val apiKey: String) {
         val data = JSONObject(Http.post("$base/fingerprints/$MINECRAFT", body, headers)).getJSONObject("data")
         val matches = data.optJSONArray("exactMatches") ?: return emptyMap()
         return (0 until matches.length()).map { matches.getJSONObject(it).getJSONObject("file") }.associate { f ->
+            val deps = f.optJSONArray("dependencies") ?: JSONArray()
+            val requires = (0 until deps.length()).map { deps.getJSONObject(it) }
+                .filter { it.optInt("relationType") == REQUIRED_DEPENDENCY }
+                .map { it.getLong("modId").toString() }
             f.getLong("fileFingerprint") to Match(f.getLong("modId").toString(), f.getLong("id").toString(),
-                f.optString("fileName"), f.optString("fileDate"))
+                f.optString("fileName"), f.optString("fileDate"), requires)
         }
+    }
+
+    /** Mod id and name for a CurseForge slug, or null. */
+    fun bySlug(slug: String): Pair<String, String>? {
+        val data = JSONObject(Http.get("$base/mods/search?gameId=$MINECRAFT&classId=$MODS_CLASS&slug=${Http.enc(slug)}", headers))
+            .getJSONArray("data")
+        val m = data.optJSONObject(0) ?: return null
+        return m.getLong("id").toString() to m.optString("name", slug)
     }
 
     fun bestFile(modId: String, mc: String?, loader: Loader?): ModFile? {

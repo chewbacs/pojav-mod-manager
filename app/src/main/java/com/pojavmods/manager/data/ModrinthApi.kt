@@ -38,6 +38,14 @@ object ModrinthApi {
         return p.optString("title", projectId) to "https://modrinth.com/mod/${p.optString("slug", projectId)}"
     }
 
+    /** Project id and title for an id or slug, or null if there is no such project. */
+    fun lookup(idOrSlug: String): Pair<String, String>? = try {
+        val p = JSONObject(Http.get("$BASE/project/${Http.enc(idOrSlug)}"))
+        if (p.optString("project_type") == "mod") p.getString("id") to p.optString("title", idOrSlug) else null
+    } catch (e: HttpException) {
+        if (e.code == 404) null else throw e
+    }
+
     fun projects(ids: Collection<String>): Map<String, Project> {
         if (ids.isEmpty()) return emptyMap()
         val arr = JSONArray(Http.get("$BASE/projects?ids=${Http.enc(JSONArray(ids.toList()).toString())}"))
@@ -85,14 +93,20 @@ object ModrinthApi {
         return toModFile(projectId, chosen)
     }
 
-    /** sha1 → (projectId, version number) of the version each file belongs to. */
-    fun identify(sha1s: List<String>): Map<String, Pair<String, String>> {
+    data class Ident(val projectId: String, val version: String, val requires: List<String>)
+
+    /** sha1 → the version each file belongs to, with the projects that version requires. */
+    fun identify(sha1s: List<String>): Map<String, Ident> {
         if (sha1s.isEmpty()) return emptyMap()
         val body = JSONObject().put("hashes", JSONArray(sha1s)).put("algorithm", "sha1").toString()
         val res = JSONObject(Http.post("$BASE/version_files", body))
         return res.keys().asSequence().associateWith {
             val v = res.getJSONObject(it)
-            v.getString("project_id") to v.optString("version_number")
+            val deps = v.optJSONArray("dependencies") ?: JSONArray()
+            val requires = (0 until deps.length()).map { i -> deps.getJSONObject(i) }
+                .filter { d -> d.optString("dependency_type") == "required" }
+                .mapNotNull { d -> d.optString("project_id").takeIf { p -> p.isNotBlank() && p != "null" } }
+            Ident(v.getString("project_id"), v.optString("version_number"), requires)
         }
     }
 

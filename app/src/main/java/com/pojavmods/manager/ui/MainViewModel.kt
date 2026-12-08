@@ -19,6 +19,8 @@ import com.pojavmods.manager.data.ModScanner
 import com.pojavmods.manager.data.ModrinthApi
 import com.pojavmods.manager.data.Prefs
 import com.pojavmods.manager.data.ProfileInfo
+import com.pojavmods.manager.data.Problem
+import com.pojavmods.manager.data.Repair
 import com.pojavmods.manager.data.Source
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -57,6 +59,11 @@ data class UiState(
     // Self-update
     val appUpdate: AppUpdater.Release? = null,
     val appUpdateProgress: Float? = null,
+    // Repair
+    val repairOpen: Boolean = false,
+    val repairStatus: String? = null,
+    val repairProblems: List<Problem>? = null,
+    val repairFixed: Int = 0,
 ) {
     val presentKeys: Set<String> get() = mods.mapNotNull { it.key }.toSet()
 
@@ -214,10 +221,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun cfApi(): CurseForgeApi? = _state.value.curseForgeKey.takeIf { it.isNotBlank() }?.let(::CurseForgeApi)
 
-    fun scan() {
-        val f = folder ?: return
+    fun scan(): Job? {
+        val f = folder ?: return null
         val s = _state.value
-        val inst = s.current ?: return
+        val inst = s.current ?: return null
         scanJob?.cancel()
         _state.update { it.copy(scanning = true, scanStatus = "Leyendo mods…") }
         scanJob = viewModelScope.launch {
@@ -234,6 +241,63 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 _state.update { it.copy(scanning = false, scanStatus = null, scanWarning = friendly(e)) }
             }
         }
+        return scanJob
+    }
+
+    // ---- Repair -----------------------------------------------------------------------------
+
+    fun startRepair() {
+        if (_state.value.current == null) return
+        _state.update { it.copy(repairOpen = true, repairProblems = null, repairFixed = 0, repairStatus = "Revisando mods…") }
+        viewModelScope.launch { runCheck() }
+    }
+
+    private suspend fun runCheck() {
+        val f = folder ?: return
+        scanJob?.takeIf { it.isActive }?.join()
+        val s = _state.value
+        try {
+            val problems = withContext(Dispatchers.IO) {
+                Repair(f, prefs, cfApi()).check(s.mods, s.mcVersion.ifBlank { null }, s.loader) { msg ->
+                    _state.update { it.copy(repairStatus = msg) }
+                }
+            }
+            _state.update { it.copy(repairProblems = problems, repairStatus = null) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            _state.update { it.copy(repairOpen = false, repairStatus = null, message = "No se pudo revisar: ${friendly(e)}") }
+        }
+    }
+
+    fun applyRepair() {
+        val f = folder ?: return
+        val s = _state.value
+        val inst = s.current ?: return
+        val problems = s.repairProblems ?: return
+        _state.update { it.copy(repairStatus = "Reparando…") }
+        viewModelScope.launch {
+            val (ok, failed) = withContext(Dispatchers.IO) {
+                Repair(f, prefs, cfApi()).apply(problems, inst.path, s.mcVersion.ifBlank { null }, s.loader, s.presentKeys) { msg ->
+                    _state.update { it.copy(repairStatus = msg) }
+                }
+            }
+            _state.update { it.copy(repairFixed = it.repairFixed + ok, repairStatus = "Revisando otra vez…") }
+            scan()?.join()
+            // A fix can uncover another problem (an enabled mod that needs something else): check again.
+            runCheck()
+            if (failed.isNotEmpty()) _state.update { it.copy(message = "No se pudo arreglar: " + failed.joinToString("; ")) }
+        }
+    }
+
+    fun closeRepair() = _state.update { it.copy(repairOpen = false, repairProblems = null, repairStatus = null) }
+
+    /** Enabled mods that stop loading without [mod]. */
+    fun dependentsOf(mod: InstalledMod): List<InstalledMod> = Repair.dependentsOf(mod, _state.value.mods, _state.value.loader)
+
+    /** Disables [mod] and the mods that need it, so the game still loads. */
+    fun disableWithDependents(mod: InstalledMod) {
+        (listOf(mod) + dependentsOf(mod)).forEach { if (it.enabled) toggleMod(it) }
     }
 
     fun update(mod: InstalledMod) = runUpdates(listOf(mod))
@@ -289,13 +353,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun toggleMod(mod: InstalledMod) = modifyMod(mod) { path ->
-        val doc = folder!!.findMod(path, mod.fileName) ?: error("${mod.fileName} ya no está")
-        val newName = if (mod.enabled) mod.fileName + ".disabled" else mod.fileName.removeSuffix(".disabled")
-        if (!doc.renameTo(newName)) error("No se pudo renombrar ${mod.fileName}")
-        prefs.manifest(path)[mod.fileName]?.let { key ->
-            prefs.forget(path, mod.fileName)
-            prefs.recordInstall(path, newName, key)
-        }
+        val newName = Repair.setEnabled(folder!!, prefs, path, mod.fileName, !mod.enabled)
         _state.update { s ->
             s.copy(mods = s.mods.map { if (it.fileName == mod.fileName) it.copy(fileName = newName, enabled = !mod.enabled) else it })
         }

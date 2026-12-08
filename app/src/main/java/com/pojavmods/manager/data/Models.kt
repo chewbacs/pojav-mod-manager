@@ -73,6 +73,10 @@ data class InstalledMod(
     val projectId: String? = null,
     val pageUrl: String? = null,
     val update: ModFile? = null,
+    /** Metadata read from the jar; null until scanned. */
+    val jar: JarInfo? = null,
+    /** Projects (on [source]) that this file's catalog page says it requires. */
+    val requires: List<String> = emptyList(),
 ) {
     val key: String? get() = if (source != null && projectId != null) "${source.name}:$projectId" else null
 }

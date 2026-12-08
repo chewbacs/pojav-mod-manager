@@ -30,6 +30,7 @@ class ModScanner(
                 version = info?.version,
                 source = known?.let { runCatching { Source.valueOf(it[0]) }.getOrNull() },
                 projectId = known?.getOrNull(1),
+                jar = info,
             )
         }
         val byFile = infos.associate { (doc, info) -> doc.name!! to info }
@@ -42,13 +43,14 @@ class ModScanner(
             val hashes = byFile.values.mapNotNull { it?.sha1 }
             val ids = ModrinthApi.identify(hashes)
             val updates = if (canUpdate) ModrinthApi.updates(ids.keys.toList(), mc!!, loader!!) else emptyMap()
-            val projects = ModrinthApi.projects(ids.values.map { it.first }.toSet())
+            val projects = ModrinthApi.projects(ids.values.map { it.projectId }.toSet())
             mods = mods.map { m ->
                 val sha1 = byFile[m.fileName]?.sha1 ?: return@map m
-                val (pid, ver) = ids[sha1] ?: return@map m
-                val p = projects[pid]
-                m.copy(source = Source.MODRINTH, projectId = pid, name = p?.title ?: m.name,
-                    version = ver.ifBlank { m.version }, iconUrl = p?.iconUrl, pageUrl = p?.pageUrl, update = updates[sha1])
+                val id = ids[sha1] ?: return@map m
+                val p = projects[id.projectId]
+                m.copy(source = Source.MODRINTH, projectId = id.projectId, name = p?.title ?: m.name,
+                    version = id.version.ifBlank { m.version }, iconUrl = p?.iconUrl, pageUrl = p?.pageUrl,
+                    update = updates[sha1], requires = id.requires)
             }
         } catch (e: Exception) {
             warning = "No se pudo consultar Modrinth: ${e.message}"
@@ -71,7 +73,7 @@ class ModScanner(
                         ?.takeIf { it.fileId != match.fileId && it.date > match.date }
                 }.getOrNull() else null
                 m.copy(source = Source.CURSEFORGE, projectId = match.modId, name = info?.name ?: m.name,
-                    iconUrl = info?.logoUrl, pageUrl = info?.pageUrl, update = update)
+                    iconUrl = info?.logoUrl, pageUrl = info?.pageUrl, update = update, requires = match.requires)
             }
         } catch (e: Exception) {
             warning = (warning?.let { "$it. " } ?: "") + "No se pudo consultar CurseForge: ${e.message}"

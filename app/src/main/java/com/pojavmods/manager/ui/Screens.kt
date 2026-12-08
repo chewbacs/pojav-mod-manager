@@ -54,6 +54,8 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SystemUpdateAlt
+import androidx.compose.material.icons.filled.Build
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Badge
@@ -369,6 +371,7 @@ private fun FiltersBar(state: UiState, vm: MainViewModel) {
 @Composable
 private fun ModsTab(state: UiState, vm: MainViewModel, openUrl: (String) -> Unit) {
     var toDelete by remember { mutableStateOf<InstalledMod?>(null) }
+    var toDisable by remember { mutableStateOf<Pair<InstalledMod, List<InstalledMod>>?>(null) }
     Column(Modifier.fillMaxSize()) {
     Column(Modifier.padding(horizontal = 16.dp).padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         if (state.scanning) {
@@ -378,9 +381,16 @@ private fun ModsTab(state: UiState, vm: MainViewModel, openUrl: (String) -> Unit
         state.scanWarning?.let { w -> Text(w, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
         if (state.mods.isNotEmpty()) {
             val off = state.mods.count { !it.enabled }
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                 Tag("${state.mods.size - off} activos", Block.Grass)
                 if (off > 0) Tag("$off desactivado${if (off != 1) "s" else ""}", Block.Redstone)
+                Spacer(Modifier.weight(1f))
+                BlockButton(onClick = vm::startRepair, style = BlockStyle.Stone, enabled = !state.scanning && state.busy.isEmpty(),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)) {
+                    Icon(Icons.Default.Build, null, Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Reparar")
+                }
             }
         }
         if (state.updatable.isNotEmpty()) {
@@ -401,7 +411,10 @@ private fun ModsTab(state: UiState, vm: MainViewModel, openUrl: (String) -> Unit
             InstalledModCard(
                 mod = mod,
                 busy = state.busy[mod.fileName],
-                onToggle = { vm.toggleMod(mod) },
+                onToggle = {
+                    val deps = if (mod.enabled) vm.dependentsOf(mod) else emptyList()
+                    if (deps.isEmpty()) vm.toggleMod(mod) else toDisable = mod to deps
+                },
                 onDelete = { toDelete = mod },
                 onUpdate = { vm.update(mod) },
                 onOpen = mod.pageUrl?.let { url -> { openUrl(url) } },
@@ -413,11 +426,86 @@ private fun ModsTab(state: UiState, vm: MainViewModel, openUrl: (String) -> Unit
         AlertDialog(
             onDismissRequest = { toDelete = null },
             title = { Text("¿Borrar ${mod.name}?") },
-            text = { Text(mod.fileName) },
+            text = {
+                val deps = remember(mod) { vm.dependentsOf(mod) }
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(mod.fileName)
+                    if (deps.isNotEmpty()) Text("⚠ Lo necesita${if (deps.size > 1) "n" else ""}: ${deps.joinToString { it.name }}. " +
+                        "Sin él, el juego no va a cargar. Después usa «Reparar».", color = Block.Gold)
+                }
+            },
             confirmButton = { BlockButton(onClick = { vm.deleteMod(mod); toDelete = null }, style = BlockStyle.Redstone) { Text("Borrar") } },
             dismissButton = { TextButton(onClick = { toDelete = null }) { Text("Cancelar") } },
         )
     }
+    toDisable?.let { (mod, deps) ->
+        AlertDialog(
+            onDismissRequest = { toDisable = null },
+            title = { Text("${mod.name} es necesario") },
+            text = {
+                Text("Lo necesita${if (deps.size > 1) "n" else ""}: ${deps.joinToString { it.name }}.\n\n" +
+                    "Si desactivas solo ${mod.name}, el juego no va a cargar.")
+            },
+            confirmButton = {
+                BlockButton(onClick = { vm.disableWithDependents(mod); toDisable = null }, style = BlockStyle.Redstone) {
+                    Text("Desactivar ${if (deps.size > 1) "todos" else "ambos"}")
+                }
+            },
+            dismissButton = {
+                Row {
+                    TextButton(onClick = { vm.toggleMod(mod); toDisable = null }) { Text("Solo este") }
+                    TextButton(onClick = { toDisable = null }) { Text("Cancelar") }
+                }
+            },
+        )
+    }
+    if (state.repairOpen) RepairDialog(state, vm)
+}
+
+@Composable
+private fun RepairDialog(state: UiState, vm: MainViewModel) {
+    val problems = state.repairProblems
+    val working = state.repairStatus != null
+    AlertDialog(
+        onDismissRequest = { if (!working) vm.closeRepair() },
+        title = { Text("Reparar") },
+        text = {
+            Column(Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                when {
+                    working -> {
+                        XpBar()
+                        Text(state.repairStatus!!, style = MaterialTheme.typography.bodySmall, color = Block.Xp)
+                    }
+                    problems.isNullOrEmpty() -> Text(
+                        if (state.repairFixed > 0) "✔ Listo: ${state.repairFixed} arreglo${if (state.repairFixed != 1) "s" else ""}. Los mods deberían cargar bien."
+                        else "✔ Todo en orden: no encontré mods con problemas.",
+                        color = Block.Xp,
+                    )
+                    else -> {
+                        Text("Encontré ${problems.size} problema${if (problems.size != 1) "s" else ""}:", color = Block.TextDim)
+                        problems.forEach { p ->
+                            BlockCard(Modifier.fillMaxWidth()) {
+                                Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                    Text(p.title, style = MaterialTheme.typography.titleSmall.copy(fontFamily = FontFamily.Default), color = Block.Text)
+                                    Text(p.detail, style = MaterialTheme.typography.bodySmall, color = Block.TextDim)
+                                    Text("→ ${p.fixLabel}", style = MaterialTheme.typography.bodySmall,
+                                        color = if (p.fix == null) Block.Gold else Block.Xp)
+                                }
+                            }
+                        }
+                        Text("Lo que se desactiva no se borra: lo puedes volver a activar cuando quieras.",
+                            style = MaterialTheme.typography.bodySmall, color = Block.TextDim)
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            if (!working && !problems.isNullOrEmpty() && problems.any { it.fix != null }) {
+                BlockButton(onClick = vm::applyRepair) { Text("Reparar todo") }
+            }
+        },
+        dismissButton = { if (!working) TextButton(onClick = vm::closeRepair) { Text("Cerrar") } },
+    )
 }
 
 @Composable
