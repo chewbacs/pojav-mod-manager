@@ -96,6 +96,9 @@ class GameFolder(private val context: Context, val treeUri: Uri) {
     fun readBytes(file: DocumentFile): ByteArray =
         context.contentResolver.openInputStream(file.uri)!!.use { it.readBytes() }
 
+    /** A scratch file in the app's cache, for downloads before they go into the mods folder. */
+    fun tempFile(name: String): java.io.File = java.io.File(context.cacheDir, "downloads/$name.part")
+
     fun findMod(path: List<String>, fileName: String): DocumentFile? =
         resolve(path + "mods", false)?.findFile(fileName)
 

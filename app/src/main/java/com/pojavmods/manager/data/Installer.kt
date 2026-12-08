@@ -73,8 +73,25 @@ class Installer(
     private fun installFile(file: ModFile, displayName: String, path: List<String>, enabled: Boolean, progress: (String) -> Unit): String? {
         val url = file.url ?: throw ManualDownloadException(displayName, titleOf(file.source, file.projectId).second)
         val name = if (enabled) file.fileName else file.fileName + ".disabled"
+        if (folder.findMod(path, name) != null) {
+            prefs.recordInstall(path, name, "${file.source.name}:${file.projectId}")
+            return null
+        }
         progress("Descargando $displayName…")
-        val wrote = folder.writeMod(path, name) { out -> Http.download(url).use { it.copyTo(out) } }
+        val tmp = folder.tempFile(file.fileName)
+        val wrote = try {
+            Http.downloadTo(url, tmp) { done, total ->
+                val mb = done / 1_048_576.0
+                progress(
+                    if (total > 0) "Descargando $displayName… " + "%d%% (%.1f de %.1f MB)".format(done * 100 / total, mb, total / 1_048_576.0)
+                    else "Descargando $displayName… " + "%.1f MB".format(mb),
+                )
+            }
+            progress("Guardando $displayName…")
+            folder.writeMod(path, name) { out -> tmp.inputStream().use { it.copyTo(out) } }
+        } finally {
+            tmp.delete()
+        }
         prefs.recordInstall(path, name, "${file.source.name}:${file.projectId}")
         return if (wrote) name else null
     }

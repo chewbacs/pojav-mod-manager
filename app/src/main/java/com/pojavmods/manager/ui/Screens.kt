@@ -471,6 +471,11 @@ private fun RepairDialog(state: UiState, vm: MainViewModel) {
         title = { Text("Reparar") },
         text = {
             Column(Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (!working && state.repairErrors.isNotEmpty()) {
+                    Text("No se pudo:", color = MaterialTheme.colorScheme.error)
+                    state.repairErrors.forEach { Text("• $it", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
+                    Text("Puedes tocar «Reparar todo» otra vez para reintentar.", style = MaterialTheme.typography.bodySmall, color = Block.TextDim)
+                }
                 when {
                     working -> {
                         XpBar()

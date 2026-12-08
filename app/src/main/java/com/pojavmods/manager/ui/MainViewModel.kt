@@ -64,6 +64,7 @@ data class UiState(
     val repairStatus: String? = null,
     val repairProblems: List<Problem>? = null,
     val repairFixed: Int = 0,
+    val repairErrors: List<String> = emptyList(),
 ) {
     val presentKeys: Set<String> get() = mods.mapNotNull { it.key }.toSet()
 
@@ -248,7 +249,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun startRepair() {
         if (_state.value.current == null) return
-        _state.update { it.copy(repairOpen = true, repairProblems = null, repairFixed = 0, repairStatus = "Revisando mods…") }
+        _state.update { it.copy(repairOpen = true, repairProblems = null, repairFixed = 0, repairErrors = emptyList(), repairStatus = "Revisando mods…") }
         viewModelScope.launch { runCheck() }
     }
 
@@ -275,7 +276,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val s = _state.value
         val inst = s.current ?: return
         val problems = s.repairProblems ?: return
-        _state.update { it.copy(repairStatus = "Reparando…") }
+        _state.update { it.copy(repairStatus = "Reparando…", repairErrors = emptyList()) }
         viewModelScope.launch {
             val (ok, failed) = withContext(Dispatchers.IO) {
                 Repair(f, prefs, cfApi()).apply(problems, inst.path, s.mcVersion.ifBlank { null }, s.loader, s.presentKeys) { msg ->
@@ -286,7 +287,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             scan()?.join()
             // A fix can uncover another problem (an enabled mod that needs something else): check again.
             runCheck()
-            if (failed.isNotEmpty()) _state.update { it.copy(message = "No se pudo arreglar: " + failed.joinToString("; ")) }
+            _state.update { it.copy(repairErrors = failed) }
         }
     }
 
@@ -487,7 +488,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         e is HttpException && e.code == 401 -> "CurseForge rechazó la API key. Revísala en Ajustes."
         e is HttpException && e.code == 403 -> "CurseForge no permitió esta operación con tu API key (403)."
         e is HttpException -> "El servidor respondió ${e.code}. Prueba de nuevo."
-        e is java.net.UnknownHostException || e is java.net.SocketTimeoutException -> "Sin conexión a internet."
+        e is java.net.UnknownHostException -> "Sin conexión a internet."
+        e is com.pojavmods.manager.data.DownloadFailedException ->
+            "La descarga se cortó varias veces: la conexión está inestable. Prueba con Wi-Fi o más tarde."
+        e is java.net.SocketTimeoutException -> "El servidor tardó demasiado en responder. Prueba de nuevo."
+        e is java.io.IOException && e.message?.contains("ENOSPC", true) == true -> "No queda espacio en el teléfono."
+        e is java.io.IOException -> "Error de descarga o de archivo: ${e.message ?: e.javaClass.simpleName}"
         else -> e.message ?: e.javaClass.simpleName
     }
 }

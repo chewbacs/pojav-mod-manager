@@ -70,6 +70,7 @@ class Repair(private val folder: GameFolder, private val prefs: Prefs, private v
         val active = enabled.filter { it.fileName !in off }
         val provided = active.flatMap { m -> m.jar?.provided?.keys.orEmpty() }.toSet()
         val missing = linkedMapOf<String, MutableList<InstalledMod>>()
+        val unresolved = mutableListOf<Pair<String, List<InstalledMod>>>()
         for (m in active) for (d in relevantDeps(m, loader)) {
             if (d.modId in BUILTIN || d.modId in provided) continue
             if (loader == Loader.QUILT && d.modId.startsWith("fabric")) continue
@@ -88,8 +89,7 @@ class Repair(private val folder: GameFolder, private val prefs: Prefs, private v
             if (found != null) {
                 addNeed(problems, dependents.map { it.name }, found.title, "No está instalado.", found)
             } else {
-                for (m in dependents) disable(m, "${m.name} necesita «$id»",
-                    "No lo encontré para esta versión en Modrinth${if (curseForge != null) " ni CurseForge" else ""}.")
+                unresolved += id to dependents
             }
         }
         // 6. Required projects the catalog (Modrinth/CurseForge) lists but the jar does not declare.
@@ -144,6 +144,14 @@ class Repair(private val folder: GameFolder, private val prefs: Prefs, private v
                 }
             }
         }
+        // Only give up on a dependency (and disable who needs it) when no other fix will bring it in:
+        // the catalog step may install it under a different name ("alexscaves" → Alex's Caves).
+        for ((id, dependents) in unresolved) {
+            val covered = problems.any { p -> (p.fix is Fix.Install || p.fix is Fix.Enable) && dependents.all { it.name in p.who } }
+            if (covered) continue
+            for (m in dependents) disable(m, "${m.name} necesita «$id»",
+                "No lo encontré para esta versión en Modrinth${if (curseForge != null) " ni CurseForge" else ""}.")
+        }
         return problems
     }
 
@@ -177,7 +185,13 @@ class Repair(private val folder: GameFolder, private val prefs: Prefs, private v
                 }
                 ok++
             } catch (e: Exception) {
-                failed += "${p.title}: ${e.message}"
+                val why = when (e) {
+                    is ManualDownloadException -> "su autor no permite descargarlo desde otras apps; bájalo desde su página"
+                    is DownloadFailedException -> "la descarga se cortó varias veces (conexión inestable). Prueba con Wi-Fi"
+                    is java.net.UnknownHostException -> "sin conexión a internet"
+                    else -> e.message ?: e.javaClass.simpleName
+                }
+                failed += "${(p.fix as? Fix.Install)?.title ?: p.title}: $why"
             }
         }
         return ok to failed
@@ -189,6 +203,11 @@ class Repair(private val folder: GameFolder, private val prefs: Prefs, private v
             val (pid, title) = ModrinthApi.lookup(s) ?: continue
             if (ModrinthApi.bestFile(pid, mc, loader) != null) return Fix.Install(Source.MODRINTH, pid, title)
         }
+        // Mod ids rarely match slugs exactly ("alexscaves" vs "alexs-caves"): search and compare loosely.
+        val key = norm(id)
+        val hit = runCatching { ModrinthApi.search(id.replace('_', ' '), mc, loader, 0, 10) }.getOrDefault(emptyList())
+            .firstOrNull { norm(it.pageUrl.substringAfterLast('/')) == key || norm(it.title) == key }
+        if (hit != null && ModrinthApi.bestFile(hit.id, mc, loader) != null) return Fix.Install(Source.MODRINTH, hit.id, hit.title)
         val cf = curseForge ?: return null
         for (s in slugs) {
             val (pid, title) = runCatching { cf.bySlug(s) }.getOrNull() ?: continue
