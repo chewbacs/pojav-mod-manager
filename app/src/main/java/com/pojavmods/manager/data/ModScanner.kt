@@ -9,8 +9,13 @@ class ModScanner(
     fun scan(inst: Installation, mc: String?, loader: Loader?, progress: (String) -> Unit): Pair<List<InstalledMod>, String?> {
         val docs = folder.listJars(inst.path)
         val infos = docs.mapIndexed { i, doc ->
-            progress("Analizando mods ${i + 1}/${docs.size}…")
-            doc to runCatching { JarInfo.of(folder.readBytes(doc)) }.getOrNull()
+            // Hashing a 70 MB jar is slow: reuse the result while the file is unchanged.
+            val cacheKey = "${doc.uri}|${doc.length()}|${doc.lastModified()}"
+            val info = cache[cacheKey] ?: run {
+                progress("Analizando mods ${i + 1}/${docs.size}…")
+                runCatching { JarInfo.of(folder.readBytes(doc)) }.getOrNull()?.also { cache[cacheKey] = it }
+            }
+            doc to info
         }
         val manifest = prefs.manifest(inst.path)
         var mods = infos.map { (doc, info) ->
@@ -76,5 +81,9 @@ class ModScanner(
             warning = "Indica versión de Minecraft y loader para buscar actualizaciones."
         }
         return mods.sortedWith(compareBy({ it.update == null }, { it.name.lowercase() })) to warning
+    }
+
+    private companion object {
+        val cache = java.util.concurrent.ConcurrentHashMap<String, JarInfo>()
     }
 }

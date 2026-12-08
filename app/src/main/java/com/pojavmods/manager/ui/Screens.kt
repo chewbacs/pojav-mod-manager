@@ -525,7 +525,7 @@ private fun SearchTab(state: UiState, vm: MainViewModel, openUrl: (String) -> Un
             items(state.results, key = { it.key }) { hit ->
                 ModHitCard(
                     hit = hit,
-                    installed = hit.key in state.presentKeys,
+                    installed = state.isInstalled(hit),
                     progress = state.busy[hit.key],
                     onInstall = { vm.install(hit) },
                     onOpen = { openUrl(hit.pageUrl) },

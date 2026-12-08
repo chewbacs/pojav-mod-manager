@@ -5,7 +5,8 @@ class Installer(
     private val prefs: Prefs,
     private val curseForge: CurseForgeApi?,
 ) {
-    data class Result(val installed: List<String>, val warnings: List<String>)
+    /** [keys]: installed file name → "SOURCE:projectId". */
+    data class Result(val installed: List<String>, val warnings: List<String>, val keys: Map<String, String> = emptyMap())
 
     /**
      * Installs a project and, recursively, its required dependencies. [present] holds
@@ -23,6 +24,7 @@ class Installer(
     ): Result {
         val installed = mutableListOf<String>()
         val warnings = mutableListOf<String>()
+        val keys = linkedMapOf<String, String>()
         val visited = present.toMutableSet()
 
         fun installProject(id: String, name: String?) {
@@ -30,7 +32,10 @@ class Installer(
             val displayName = name ?: titleOf(source, id).first
             progress("Buscando $displayName…")
             val file = bestFile(source, id, mc, loader) ?: throw NoCompatibleFileException(displayName)
-            installFile(file, displayName, path, enabled = true, progress)?.let { installed += it }
+            installFile(file, displayName, path, enabled = true, progress)?.let {
+                installed += it
+                keys[it] = "${file.source.name}:${file.projectId}"
+            }
             for (dep in file.requiredProjectIds) {
                 try {
                     installProject(dep, null)
@@ -41,7 +46,7 @@ class Installer(
         }
 
         installProject(projectId, title)
-        return Result(installed, warnings)
+        return Result(installed, warnings, keys)
     }
 
     /** Replaces an installed mod with its update, keeping it enabled or disabled, and adds missing deps. */

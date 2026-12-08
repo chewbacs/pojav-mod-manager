@@ -59,8 +59,16 @@ data class UiState(
     val appUpdateProgress: Float? = null,
 ) {
     val presentKeys: Set<String> get() = mods.mapNotNull { it.key }.toSet()
+
+    /** Installed mod names, normalized, to recognize the same mod across Modrinth and CurseForge. */
+    val presentNames: Set<String> get() = mods.map { normalizeName(it.name) }.toSet()
+
+    fun isInstalled(hit: ModHit): Boolean = hit.key in presentKeys || normalizeName(hit.title) in presentNames
     val updatable: List<InstalledMod> get() = mods.filter { it.update != null }
 }
+
+fun normalizeName(name: String): String =
+    name.lowercase().replace(Regex("""\(.*?\)|\[.*?]"""), "").replace(Regex("[^a-z0-9]"), "")
 
 class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val prefs = Prefs(app)
@@ -382,6 +390,21 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     Installer(f, prefs, cfApi()).install(
                         hit.source, hit.id, hit.title, inst.path, s.mcVersion.ifBlank { null }, s.loader, s.presentKeys,
                     ) { msg -> _state.update { it.copy(busy = it.busy + (hit.key to msg)) } }
+                }
+                // Show it right away; the background scan fills in icons, versions and updates.
+                val added = result.keys.mapNotNull { (file, key) ->
+                    val (src, pid) = key.split(":", limit = 2).let { it[0] to it.getOrNull(1) }
+                    val source = runCatching { Source.valueOf(src) }.getOrNull()
+                    val isRoot = pid == hit.id && source == hit.source
+                    InstalledMod(
+                        fileName = file, size = 0, enabled = true,
+                        name = if (isRoot) hit.title else file.removeSuffix(".jar"), version = null,
+                        iconUrl = if (isRoot) hit.iconUrl else null, source = source, projectId = pid,
+                        pageUrl = if (isRoot) hit.pageUrl else null,
+                    )
+                }
+                _state.update { st ->
+                    st.copy(mods = st.mods + added.filter { a -> st.mods.none { it.fileName == a.fileName } })
                 }
                 val msg = buildString {
                     append("${hit.title} instalado")
