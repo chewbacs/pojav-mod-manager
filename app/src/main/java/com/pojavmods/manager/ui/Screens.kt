@@ -384,7 +384,6 @@ private fun FiltersBar(state: UiState, vm: MainViewModel) {
 private fun ModsTab(state: UiState, vm: MainViewModel, openUrl: (String) -> Unit) {
     var toDelete by remember { mutableStateOf<InstalledMod?>(null) }
     var toDisable by remember { mutableStateOf<Pair<InstalledMod, List<InstalledMod>>?>(null) }
-    var confirmMajor by remember { mutableStateOf<InstalledMod?>(null) }
     Column(Modifier.fillMaxSize()) {
     Column(Modifier.padding(horizontal = 16.dp).padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         if (state.scanning) {
@@ -444,7 +443,7 @@ private fun ModsTab(state: UiState, vm: MainViewModel, openUrl: (String) -> Unit
                     if (deps.isEmpty()) vm.toggleMod(mod) else toDisable = mod to deps
                 },
                 onDelete = { toDelete = mod },
-                onUpdate = { if (mod.majorUpdate) confirmMajor = mod else vm.update(mod) },
+                onUpdate = { vm.update(mod) },
                 onVersions = if (mod.source != null && mod.projectId != null) ({ vm.openVersions(mod) }) else null,
                 onOpen = mod.pageUrl?.let { url -> { openUrl(url) } },
             )
@@ -488,19 +487,7 @@ private fun ModsTab(state: UiState, vm: MainViewModel, openUrl: (String) -> Unit
             },
         )
     }
-    confirmMajor?.let { mod ->
-        AlertDialog(
-            onDismissRequest = { confirmMajor = null },
-            title = { Text("¿Saltar a ${mod.update?.versionName}?") },
-            text = {
-                Text("Es una versión mayor de ${mod.name} (${mod.version ?: "?"} → ${mod.update?.versionName}). " +
-                    "Los addons hechos para la versión anterior pueden dejar de funcionar y los mundos pueden no abrir.\n\n" +
-                    "Haz una copia de tus mundos (carpeta saves) antes.")
-            },
-            confirmButton = { BlockButton(onClick = { vm.update(mod); confirmMajor = null }, style = BlockStyle.Redstone) { Text("Actualizar igual") } },
-            dismissButton = { TextButton(onClick = { confirmMajor = null }) { Text("Cancelar") } },
-        )
-    }
+    state.updateConfirm?.let { c -> UpdateConfirmDialog(c, vm) }
     state.restorePreview?.let { (point, plan) ->
         AlertDialog(
             onDismissRequest = vm::closeRestore,
@@ -528,6 +515,40 @@ private fun ModsTab(state: UiState, vm: MainViewModel, openUrl: (String) -> Unit
     state.versionsFor?.let { mod -> VersionsDialog(mod, state, vm) }
     if (state.repairOpen) RepairDialog(state, vm)
     if (state.logOpen) GameLogDialog(state, vm)
+}
+
+@Composable
+private fun UpdateConfirmDialog(c: UpdateConfirm, vm: MainViewModel) {
+    val single = c.pairs.size == 1
+    AlertDialog(
+        onDismissRequest = vm::cancelUpdates,
+        title = { Text(if (c.risks.isNotEmpty()) "Ojo con tus mundos" else "¿Saltar a ${c.pairs[0].second.versionName}?") },
+        text = {
+            Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (c.major) {
+                    val (m, f) = c.pairs[0]
+                    Text("Es una versión mayor de ${m.name} (${m.version ?: "?"} → ${f.versionName}). " +
+                        "Los addons hechos para la versión anterior pueden dejar de funcionar.")
+                }
+                if (c.risks.isNotEmpty()) {
+                    Text("Estos mundos se guardaron con otra versión y pueden no abrir (o perder bloques):")
+                    c.risks.forEach { Text("• ${it.text}", style = MaterialTheme.typography.bodySmall, color = Block.Redstone) }
+                }
+                Text("Si sigues, respalda antes esos mundos (pestaña Mundos). Si algo sale mal, usa «Volver a como estaba».",
+                    style = MaterialTheme.typography.bodySmall, color = Block.TextDim)
+            }
+        },
+        confirmButton = {
+            Column(horizontalAlignment = Alignment.End) {
+                BlockButton(onClick = { vm.confirmUpdates(false) }, style = BlockStyle.Redstone) {
+                    Text(if (single) "Cambiar igual" else "Actualizar todos igual")
+                }
+                val safe = c.safe.size
+                if (!single && safe > 0) TextButton(onClick = { vm.confirmUpdates(true) }) { Text("Solo los seguros ($safe)") }
+            }
+        },
+        dismissButton = { TextButton(onClick = vm::cancelUpdates) { Text("Cancelar") } },
+    )
 }
 
 @Composable

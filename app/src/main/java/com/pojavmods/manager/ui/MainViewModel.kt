@@ -29,6 +29,9 @@ import com.pojavmods.manager.data.Source
 import com.pojavmods.manager.data.RestorePlan
 import com.pojavmods.manager.data.RestorePoint
 import com.pojavmods.manager.data.Snapshots
+import com.pojavmods.manager.data.WorldGuard
+import com.pojavmods.manager.data.WorldRisk
+import com.pojavmods.manager.data.ModFile
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -87,6 +90,8 @@ data class UiState(
     val restorePoints: List<RestorePoint> = emptyList(),
     val restorePreview: Pair<RestorePoint, RestorePlan>? = null,
     val restoreBusy: String? = null,
+    // Updates waiting for the person to accept a risk (a world saved with another version, a major jump)
+    val updateConfirm: UpdateConfirm? = null,
 ) {
     val presentKeys: Set<String> get() = mods.mapNotNull { it.key }.toSet()
 
@@ -96,6 +101,16 @@ data class UiState(
     fun isInstalled(hit: ModHit): Boolean = hit.key in presentKeys || normalizeName(hit.title) in presentNames
     /** Safe updates, for «Actualizar todo»: major-version jumps are left for the person to decide one by one. */
     val updatable: List<InstalledMod> get() = mods.filter { it.update != null && !it.majorUpdate }
+}
+
+data class UpdateConfirm(
+    val pairs: List<Pair<InstalledMod, ModFile>>,
+    val label: String,
+    val risks: List<WorldRisk>,
+    /** A single mod jumping to another major version (no world involved, or on top of the risks). */
+    val major: Boolean,
+) {
+    val safe: List<Pair<InstalledMod, ModFile>> get() = pairs.filter { p -> risks.none { it.mod.fileName == p.first.fileName } }
 }
 
 fun normalizeName(name: String): String =
@@ -421,8 +436,34 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         (listOf(mod) + dependentsOf(mod)).forEach { if (it.enabled) toggleMod(it) }
     }
 
-    fun update(mod: InstalledMod) = mod.update?.let { runUpdates(listOf(mod to it), "Actualizar ${mod.name}") }
-    fun updateAll() = _state.value.updatable.let { l -> runUpdates(l.map { it to it.update!! }, "Actualizar todo (${l.size} mods)") }
+    fun update(mod: InstalledMod) = mod.update?.let { guardedUpdates(listOf(mod to it), "Actualizar ${mod.name}", mod.majorUpdate) }
+    fun updateAll() = _state.value.updatable.let { l -> guardedUpdates(l.map { it to it.update!! }, "Actualizar todo (${l.size} mods)", false) }
+
+    /** Checks the worlds before changing mod versions; asks first when one could break. */
+    private fun guardedUpdates(pairs: List<Pair<InstalledMod, ModFile>>, label: String, major: Boolean) {
+        val f = folder ?: return
+        val s = _state.value
+        val inst = s.current ?: return
+        if (pairs.isEmpty()) return
+        _state.update { it.copy(busy = it.busy + pairs.associate { p -> p.first.fileName to "Revisando tus mundos…" }) }
+        viewModelScope.launch {
+            val worlds = withContext(Dispatchers.IO) { runCatching { Worlds.list(f, inst) }.getOrDefault(emptyList()) }
+            val risks = WorldGuard.check(pairs, worlds, s.mcVersion.ifBlank { null })
+            _state.update { it.copy(busy = it.busy - pairs.map { p -> p.first.fileName }.toSet()) }
+            if (risks.isEmpty() && !major) runUpdates(pairs, label)
+            else _state.update { it.copy(updateConfirm = UpdateConfirm(pairs, label, risks, major)) }
+        }
+    }
+
+    fun cancelUpdates() = _state.update { it.copy(updateConfirm = null) }
+
+    /** [onlySafe]: leave out the mods that put a world at risk. */
+    fun confirmUpdates(onlySafe: Boolean) {
+        val c = _state.value.updateConfirm ?: return
+        _state.update { it.copy(updateConfirm = null) }
+        val pairs = if (onlySafe) c.safe else c.pairs
+        if (pairs.isNotEmpty()) runUpdates(pairs, c.label)
+    }
 
     fun openVersions(mod: InstalledMod) {
         val source = mod.source
@@ -456,7 +497,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun chooseVersion(file: com.pojavmods.manager.data.ModFile) {
         val mod = _state.value.versionsFor ?: return
         closeVersions()
-        runUpdates(listOf(mod to file), "Cambiar ${mod.name} a ${file.versionName}")
+        guardedUpdates(listOf(mod to file), "Cambiar ${mod.name} a ${file.versionName}", false)
     }
 
     private fun runUpdates(pairs: List<Pair<InstalledMod, com.pojavmods.manager.data.ModFile>>, label: String) {

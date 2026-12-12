@@ -23,6 +23,36 @@ data class WorldInfo(
 /** One difference between the mods a world was saved with and the installed ones. */
 data class WorldModDiff(val modId: String, val savedWith: String, val installed: String?, val major: Boolean, val mod: InstalledMod?)
 
+/** An update or version change that can break a world saved with another version of the mod. */
+data class WorldRisk(val mod: InstalledMod, val file: ModFile, val world: String, val savedWith: String, val downgrade: Boolean) {
+    val text: String
+        get() = "${mod.name} → ${file.versionName}: el mundo «$world» se guardó con $savedWith" +
+            if (downgrade) " (más nueva: bajar de versión puede romperlo)" else " (otra versión mayor)"
+}
+
+object WorldGuard {
+    /**
+     * Worlds (not backups) that were last saved with a version of the mod that [pairs] would change in a
+     * risky way: to another major version, or below the one the world used.
+     */
+    fun check(pairs: List<Pair<InstalledMod, ModFile>>, worlds: List<WorldInfo>, mc: String?): List<WorldRisk> {
+        val out = mutableListOf<WorldRisk>()
+        for ((mod, file) in pairs) {
+            val ids = (mod.jar?.modIds.orEmpty() + mod.jar?.provided?.keys.orEmpty()).distinct()
+            if (ids.isEmpty()) continue
+            for (w in worlds) {
+                if (w.isBackup) continue
+                val id = ids.firstOrNull { it in w.mods } ?: continue
+                val saved = w.mods.getValue(id)
+                val major = Versions.isMajorJump(saved, file.versionName, mc)
+                val down = !major && (Versions.compareMod(file.versionName, saved, mc) ?: 0) < 0
+                if (major || down) out += WorldRisk(mod, file, w.levelName, saved, down)
+            }
+        }
+        return out
+    }
+}
+
 object Worlds {
     const val BACKUPS = "respaldos_mundos"
 

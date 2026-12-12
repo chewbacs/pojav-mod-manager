@@ -22,6 +22,22 @@ object Versions {
         return Regex("""\d+""").find(x)?.value?.toLongOrNull()
     }
 
+    /** The mod's own version number in a version name ("Create 6.0.8 for mc1.20.1" → "6.0.8", "0.5.1.j" → "0.5.1"). */
+    fun modVersion(v: String?, mc: String?): String? {
+        if (v.isNullOrBlank()) return null
+        var x = v
+        if (!mc.isNullOrBlank()) x = x.replace("mc$mc", " ").replace(mc, " ")
+        x = x.replace(Regex("""(?i)\b(mc|forge|fabric|neoforge|quilt)\b"""), " ")
+        return Regex("""\d+(?:\.\d+)*""").find(x)?.value
+    }
+
+    /** Compares two mods' versions by their own numbers (see [modVersion]); null when either has none. */
+    fun compareMod(a: String?, b: String?, mc: String?): Int? {
+        val x = modVersion(a, mc) ?: return null
+        val y = modVersion(b, mc) ?: return null
+        return compare(x, y)
+    }
+
     /** True when going from [from] to [to] changes the mod's major version (e.g. Create 0.5 → 6.0). */
     fun isMajorJump(from: String?, to: String?, mc: String?): Boolean {
         val a = modMajor(from, mc) ?: return false
