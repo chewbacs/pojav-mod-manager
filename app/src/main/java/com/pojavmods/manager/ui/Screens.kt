@@ -752,6 +752,7 @@ private fun GameLogDialog(state: UiState, vm: MainViewModel) {
                         Text("Del ${if (ago < 60) "hace $ago min" else if (ago < 1440) "hace ${ago / 60} h" else "hace ${ago / 1440} días"} · ${r.fileName}",
                             style = MaterialTheme.typography.bodySmall, color = Block.TextDim)
                         if (r.findings.isEmpty()) Text("No veo errores conocidos en el último log.", color = Block.Xp)
+                        r.lag?.let { lag -> LagCard(lag, state) }
                         r.findings.forEach { f ->
                             BlockCard(Modifier.fillMaxWidth()) {
                                 Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
@@ -779,6 +780,26 @@ private fun GameLogDialog(state: UiState, vm: MainViewModel) {
         },
         dismissButton = { TextButton(onClick = vm::closeGameLog) { Text("Cerrar") } },
     )
+}
+
+@Composable
+private fun LagCard(lag: com.pojavmods.manager.data.LagReport, state: UiState) {
+    val heavy = remember(state.mods) { com.pojavmods.manager.data.GameLogs.heaviest(state.mods) }
+    BlockCard(Modifier.fillMaxWidth(), face = Block.DirtDark) {
+        Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(if (lag.heavy) "El juego va muy lento" else "El juego va lento",
+                style = MaterialTheme.typography.titleSmall.copy(fontFamily = FontFamily.Default), color = Block.Gold)
+            Text("${lag.count} avisos de «Can't keep up!»: llegó a ir %.1f s atrasado (%.0f s en total). ".format(lag.maxMs / 1000.0, lag.totalMs / 1000.0) +
+                "El teléfono no alcanza a mover el mundo con estos mods: se traba, los mobs se congelan y puede cerrarse.",
+                style = MaterialTheme.typography.bodySmall, color = Block.Text)
+            Text("• Sube la RAM asignada en PojavLauncher (Ajustes → Memoria), sin pasar de la mitad de la RAM del teléfono.",
+                style = MaterialTheme.typography.bodySmall, color = Block.TextDim)
+            if (heavy.isNotEmpty()) Text("• O desactiva alguno de los más pesados: " +
+                heavy.joinToString { "${it.name} (${formatSize(it.size)})" } + ".",
+                style = MaterialTheme.typography.bodySmall, color = Block.TextDim)
+            Text("• Baja la distancia de renderizado en las opciones de video del juego.", style = MaterialTheme.typography.bodySmall, color = Block.TextDim)
+        }
+    }
 }
 
 @Composable

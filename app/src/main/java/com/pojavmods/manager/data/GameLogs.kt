@@ -9,6 +9,11 @@ data class LogFinding(
     val undeclared: Boolean = false,
 )
 
+/** "Can't keep up!" warnings: the game (its internal server) could not run at full speed. */
+data class LagReport(val count: Int, val maxMs: Long, val totalMs: Long) {
+    val heavy: Boolean get() = maxMs >= 10_000 || count >= 10
+}
+
 data class LogReport(
     val fileName: String,
     val modified: Long,
@@ -16,6 +21,7 @@ data class LogReport(
     /** The most relevant error lines, for a screenshot or to read. */
     val excerpt: String,
     val text: String,
+    val lag: LagReport? = null,
 )
 
 /** Reads the last game logs (PojavLauncher's latestlog.txt, the instance's latest.log and crash reports) and explains them. */
@@ -43,6 +49,7 @@ object GameLogs {
             findings = findings,
             excerpt = excerpt(texts.first { it.first == newest }.second),
             text = texts.joinToString("\n\n") { (f, t) -> "===== ${f.name} =====\n$t" },
+            lag = texts.mapNotNull { lag(it.second) }.maxByOrNull { it.count },
         )
     }
 
@@ -51,6 +58,19 @@ object GameLogs {
         val b = if (bytes.size > MAX) bytes.copyOfRange(bytes.size - MAX, bytes.size) else bytes
         return b.decodeToString()
     }
+
+    private val CANT_KEEP_UP = Regex("""Can't keep up! Is the server overloaded\? Running (\d+)ms or (\d+) ticks behind""")
+
+    /** Repeated "Can't keep up!" (twice or more) in one log; null when it's not there or happened once (normal while loading). */
+    fun lag(text: String): LagReport? {
+        val ms = CANT_KEEP_UP.findAll(text).mapNotNull { it.groupValues[1].toLongOrNull() }.toList()
+        if (ms.size < 2) return null
+        return LagReport(ms.size, ms.max(), ms.sum())
+    }
+
+    /** The biggest enabled mods, the usual suspects when the game can't keep up. */
+    fun heaviest(mods: List<InstalledMod>, n: Int = 5): List<InstalledMod> =
+        mods.filter { it.enabled && it.size > 0 }.sortedByDescending { it.size }.take(n)
 
     private val FORGE_MISSING = Regex("""Mod ID: '([^']+)', Requested by: '([^']+)', Expected range: '([^']*)', Actual version: '([^']*)'""")
     private val FABRIC_REQUIRES = Regex("""Mod '([^']+)' \(([^)]+)\) \S+ requires (?:version \S+|any version|version (?:[^ ]+ or later)) of(?: mod)? '?([^',]+?)'? \(?([a-z0-9_\-]*)\)?,? which is missing""")
