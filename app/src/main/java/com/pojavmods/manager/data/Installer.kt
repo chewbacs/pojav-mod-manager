@@ -6,7 +6,11 @@ class Installer(
     private val curseForge: CurseForgeApi?,
 ) {
     /** [keys]: installed file name → "SOURCE:projectId". */
-    data class Result(val installed: List<String>, val warnings: List<String>, val keys: Map<String, String> = emptyMap())
+    data class Result(
+        val installed: List<String>, val warnings: List<String>, val keys: Map<String, String> = emptyMap(),
+        /** Dependencies installed because the app learned them from a game log. */
+        val learned: List<String> = emptyList(),
+    )
 
     /**
      * Installs a project and, recursively, its required dependencies. [present] holds
@@ -27,6 +31,7 @@ class Installer(
         val keys = linkedMapOf<String, String>()
         val visited = present.toMutableSet()
         val jars = mutableListOf<Pair<String, JarInfo>>()
+        val learned = mutableListOf<String>()
 
         fun installProject(src: Source, id: String, name: String?) {
             if (!visited.add("${src.name}:$id") && name == null) return
@@ -47,8 +52,8 @@ class Installer(
         }
 
         installProject(source, projectId, title)
-        resolveJarDeps(jars, path, mc, loader, visited, warnings, progress) { src, id, name -> installProject(src, id, name) }
-        return Result(installed, warnings, keys)
+        resolveJarDeps(jars, path, mc, loader, visited, warnings, learned, progress) { src, id, name -> installProject(src, id, name) }
+        return Result(installed, warnings, keys, learned)
     }
 
     /**
@@ -57,15 +62,17 @@ class Installer(
      */
     private fun resolveJarDeps(
         jars: MutableList<Pair<String, JarInfo>>, path: List<String>, mc: String?, loader: Loader?,
-        visited: MutableSet<String>, warnings: MutableList<String>, progress: (String) -> Unit,
+        visited: MutableSet<String>, warnings: MutableList<String>, learnedNotes: MutableList<String>, progress: (String) -> Unit,
         installProject: (Source, String, String) -> Unit,
     ) {
         if (jars.isEmpty()) return
         val tried = mutableSetOf<String>()
         var folderIds: Map<String, Boolean>? = null
+        val learned = prefs.learnedDeps()
         while (true) {
             val provided = jars.flatMap { it.second.provided.keys }.toSet()
-            val missing = missingDeps(jars, provided, loader).filterKeys { it !in tried }
+            val fromLogs = learnedMissing(jars, provided, learned)
+            val missing = LearnedDeps.mergeWho(missingDeps(jars, provided, loader), fromLogs).filterKeys { it !in tried }
             if (missing.isEmpty()) return
             val inFolder = folderIds ?: run { progress("Revisando dependencias…"); installedIds(path) }.also { folderIds = it }
             for ((id, who) in missing) {
@@ -85,7 +92,9 @@ class Installer(
                 }
                 if ("${found.source.name}:${found.projectId}" in visited) continue
                 try {
+                    if (id in fromLogs) progress("Instalando ${found.title} (dependencia aprendida de $whoText)…")
                     installProject(found.source, found.projectId, found.title)
+                    if (id in fromLogs) learnedNotes += "${found.title} para $whoText (aprendida de un error anterior)"
                 } catch (e: Exception) {
                     warnings += "${found.title} (lo pide $whoText): ${e.message}"
                 }
@@ -128,7 +137,7 @@ class Installer(
         }
         if (mod.enabled) {
             val visited = present.toMutableSet()
-            resolveJarDeps(jars, path, mc, loader, visited, warnings, progress) { src, id, name ->
+            resolveJarDeps(jars, path, mc, loader, visited, warnings, mutableListOf(), progress) { src, id, name ->
                 installed += install(src, id, name, path, mc, loader, visited, progress).also { r -> warnings += r.warnings }.installed
             }
         }
@@ -179,6 +188,16 @@ class Installer(
     }.getOrDefault(id to "")
 
     companion object {
+        /** Dependencies learned from game logs ([learned]: mod id → ids it needs) that neither the jars nor [provided] supply. */
+        fun learnedMissing(jars: List<Pair<String, JarInfo>>, provided: Set<String>, learned: Map<String, Set<String>>): Map<String, List<String>> {
+            val out = linkedMapOf<String, MutableList<String>>()
+            for ((name, jar) in jars) for (id in jar.provided.keys) for (d in learned[id].orEmpty()) {
+                if (d in Repair.BUILTIN || d in provided) continue
+                out.getOrPut(d) { mutableListOf() }.let { if (name !in it) it += name }
+            }
+            return out
+        }
+
         /** Required mod ids the [jars] declare that neither they nor [provided] supply → names of who needs them. */
         fun missingDeps(jars: List<Pair<String, JarInfo>>, provided: Set<String>, loader: Loader?): Map<String, List<String>> {
             val out = linkedMapOf<String, MutableList<String>>()

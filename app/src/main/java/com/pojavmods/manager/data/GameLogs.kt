@@ -3,7 +3,11 @@ package com.pojavmods.manager.data
 import androidx.documentfile.provider.DocumentFile
 
 /** What a game log says went wrong, in plain words. */
-data class LogFinding(val title: String, val detail: String, val missingModId: String? = null, val requester: String? = null)
+data class LogFinding(
+    val title: String, val detail: String, val missingModId: String? = null, val requester: String? = null,
+    /** The requester needs [missingModId] without declaring it (seen as a missing class): worth remembering. */
+    val undeclared: Boolean = false,
+)
 
 data class LogReport(
     val fileName: String,
@@ -144,7 +148,7 @@ object GameLogs {
                 "${byName ?: "Un mod"} necesita «${owner.name}»",
                 "Falta la clase ${cls.substringAfterLast('/')} de ${owner.name}: no está instalado " +
                     "(el mod no lo declara como dependencia, por eso no se instaló solo).",
-                owner.modId, byId,
+                owner.modId, byId, undeclared = byId != null,
             )
         }
         val list = out.values.toMutableList()

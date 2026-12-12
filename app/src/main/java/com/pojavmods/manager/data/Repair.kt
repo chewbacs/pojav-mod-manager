@@ -94,6 +94,14 @@ class Repair(private val folder: GameFolder, private val prefs: Prefs, private v
             if (loader == Loader.QUILT && d.modId.startsWith("fabric")) continue
             missing.getOrPut(d.modId) { mutableListOf() }.let { if (m !in it) it += m }
         }
+        // Dependencies the app learned from earlier game logs (mods that need another without declaring it).
+        val learnedIds = mutableSetOf<String>()
+        val learned = prefs.learnedDeps()
+        for (m in active) for (id in m.jar?.provided?.keys.orEmpty()) for (d in learned[id].orEmpty()) {
+            if (d in BUILTIN || d in provided) continue
+            if (d !in missing) learnedIds += d
+            missing.getOrPut(d) { mutableListOf() }.let { if (m !in it) it += m }
+        }
         val logWho = mutableMapOf<String, String>()
         for ((id, by) in fromLog) {
             if (id in BUILTIN || id in provided) continue
@@ -113,7 +121,8 @@ class Repair(private val folder: GameFolder, private val prefs: Prefs, private v
             progress("Buscando $id…")
             val found = runCatching { DepLookup.find(id, mc, loader, curseForge) }.getOrNull()
             if (found != null) {
-                addNeed(problems, whoNames, found.title, "No está instalado.", found)
+                addNeed(problems, whoNames, found.title,
+                    if (id in learnedIds) "No está instalado (dependencia aprendida de un error anterior: el mod no la declara)." else "No está instalado.", found)
             } else if (dependents.isEmpty()) {
                 problems += Problem("${whoNames.joinToString()} necesita «$id»".trim(),
                     "El juego lo pide, pero no lo encontré para esta versión. Desactiva el mod que lo pide.", null)

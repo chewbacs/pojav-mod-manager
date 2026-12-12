@@ -81,6 +81,8 @@ data class UiState(
     val logOpen: Boolean = false,
     val logLoading: Boolean = false,
     val logReport: LogReport? = null,
+    /** Undeclared dependencies the log revealed, now remembered: mod id → dependency id. */
+    val logLearned: List<Pair<String, String>> = emptyList(),
     // Version picker
     val versionsFor: InstalledMod? = null,
     val versions: List<com.pojavmods.manager.data.ModFile>? = null,
@@ -363,7 +365,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         _state.update { it.copy(logOpen = true, logLoading = true, logReport = null) }
         viewModelScope.launch {
             val r = runCatching { withContext(Dispatchers.IO) { GameLogs.latest(f, inst) } }
-            _state.update { it.copy(logLoading = false, logReport = r.getOrNull(),
+            val learned = r.getOrNull()?.let { rep -> com.pojavmods.manager.data.LearnedDeps.fromFindings(rep.findings) }.orEmpty()
+            if (learned.isNotEmpty()) prefs.learnDeps(learned)
+            _state.update { it.copy(logLoading = false, logReport = r.getOrNull(), logLearned = learned,
                 message = r.exceptionOrNull()?.let { e -> "No se pudo leer el log: ${friendly(e)}" } ?: it.message) }
         }
     }
@@ -798,6 +802,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     val deps = result.installed.size - 1
                     if (deps > 0) append(" (+$deps dependencia${if (deps > 1) "s" else ""})")
                     if (result.installed.isEmpty()) append(" (ya estaba en la carpeta)")
+                    if (result.learned.isNotEmpty()) append(". Agregué " + result.learned.joinToString("; "))
                     if (result.warnings.isNotEmpty()) append(". Ojo: " + result.warnings.joinToString("; "))
                 }
                 _state.update { it.copy(message = msg) }

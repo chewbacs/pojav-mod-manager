@@ -760,6 +760,10 @@ private fun GameLogDialog(state: UiState, vm: MainViewModel) {
                                 }
                             }
                         }
+                        state.logLearned.forEach { (mod, dep) ->
+                            Text("✎ Aprendido: «$mod» necesita «$dep». La próxima vez que instales o repares $mod, la app agrega $dep sola.",
+                                style = MaterialTheme.typography.bodySmall, color = Block.Diamond)
+                        }
                         TextButton(onClick = { showRaw = !showRaw }) { Text(if (showRaw) "Ocultar detalle" else "Ver detalle técnico") }
                         if (showRaw) Text(r.excerpt, style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace, fontSize = 10.sp),
                             color = Block.TextDim)
