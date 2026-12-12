@@ -58,6 +58,10 @@ import androidx.compose.material.icons.filled.SystemUpdateAlt
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material.icons.filled.BugReport
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.ui.unit.sp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
@@ -219,10 +223,10 @@ fun App(vm: MainViewModel = viewModel()) {
             },
             confirmButton = {
                 BlockButton(onClick = vm::installAppUpdate, enabled = state.appUpdateProgress == null) {
-                    Icon(Icons.Default.Download, null, Modifier.size(16.dp)); Spacer(Modifier.width(6.dp)); Text("Actualizar")
+                    Icon(Icons.Default.Download, null, Modifier.size(16.dp)); Spacer(Modifier.width(6.dp)); ButtonLabel("Actualizar")
                 }
             },
-            dismissButton = { TextButton(onClick = vm::dismissAppUpdate, enabled = state.appUpdateProgress == null) { Text("Después") } },
+            dismissButton = { TextButton(onClick = vm::dismissAppUpdate, enabled = state.appUpdateProgress == null) { ButtonLabel("Después") } },
         )
     }
 
@@ -233,6 +237,7 @@ fun App(vm: MainViewModel = viewModel()) {
             onSaveKey = vm::setCurseForgeKey,
             onChangeFolder = { showSettings = false; picker.launch(null) },
             onCheckUpdate = { showSettings = false; vm.checkAppUpdate(silent = false) },
+            onSinglePlayerTip = { vm.setSinglePlayerTipHidden(!it) },
             openUrl = openUrl,
         )
     }
@@ -253,7 +258,7 @@ private fun SetupScreen(error: String?, onPick: () -> Unit) {
         BlockButton(onClick = onPick, modifier = Modifier.fillMaxWidth()) {
             Icon(Icons.Default.Folder, null)
             Spacer(Modifier.width(8.dp))
-            Text("Elegir carpeta")
+            ButtonLabel("Elegir carpeta")
         }
     }
 }
@@ -345,7 +350,7 @@ private fun FiltersBar(state: UiState, vm: MainViewModel) {
                 items(inst.profiles) { p ->
                     BlockButton(onClick = { vm.selectProfile(p) },
                         style = if (state.profile == p) BlockStyle.Grass else BlockStyle.Stone,
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)) { Text(p.label, maxLines = 1) }
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)) { ButtonLabel(p.label) }
                 }
             }
         }
@@ -394,31 +399,24 @@ private fun ModsTab(state: UiState, vm: MainViewModel, openUrl: (String) -> Unit
         state.scanWarning?.let { w -> Text(w, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
         if (state.mods.isNotEmpty()) {
             val off = state.mods.count { !it.enabled }
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                Tag("${state.mods.size - off} activos", Block.Grass)
-                if (off > 0) Tag("$off desactivado${if (off != 1) "s" else ""}", Block.Redstone)
-                Spacer(Modifier.weight(1f))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                // Buttons are measured first and keep their width; the tags wrap below each other if space runs out.
+                FlowRow(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Tag("${state.mods.size - off} activos", Block.Grass)
+                    if (off > 0) Tag("$off desactivado${if (off != 1) "s" else ""}", Block.Redstone)
+                }
                 IconButton(onClick = vm::openGameLog, enabled = !state.scanning) {
                     Icon(Icons.Default.BugReport, "Ver error del juego", tint = Block.Gold)
                 }
                 BlockButton(onClick = { vm.startRepair() }, style = BlockStyle.Stone, enabled = !state.scanning && state.busy.isEmpty(),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)) {
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)) {
                     Icon(Icons.Default.Build, null, Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("Reparar")
+                    ButtonLabel("Reparar")
                 }
             }
         }
-        if (state.current?.server == true) BlockCard(Modifier.fillMaxWidth(), face = Block.StoneDark) {
-            Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                val names = state.serverPacks.map { ServerPacks.serverName(it.name) }
-                Text("Perfil de servidor" + if (names.isNotEmpty()) " (${names.joinToString()})" else "",
-                    style = MaterialTheme.typography.titleSmall.copy(fontFamily = FontFamily.Default), color = Block.Diamond)
-                Text("AutoModpack y los mods del servidor no se tocan. Para jugar solo con otros mods sin romper la conexión, usa un perfil aparte.",
-                    style = MaterialTheme.typography.bodySmall, color = Block.TextDim)
-                TextButton(onClick = vm::openSinglePlayer) { Text("Crear perfil para un jugador") }
-            }
-        }
+        if (state.showSinglePlayerTip) SinglePlayerTip(state, vm)
         state.restoreBusy?.let { b -> XpBar(); Text(b, style = MaterialTheme.typography.bodySmall, color = Block.Xp) }
         state.restorePoints.firstOrNull()?.let { p ->
             if (state.restoreBusy == null) Row(verticalAlignment = Alignment.CenterVertically) {
@@ -427,7 +425,7 @@ private fun ModsTab(state: UiState, vm: MainViewModel, openUrl: (String) -> Unit
                 TextButton(onClick = vm::previewRestore, enabled = state.busy.isEmpty() && !state.scanning) {
                     Icon(Icons.AutoMirrored.Filled.Undo, null, Modifier.size(16.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text("Volver a como estaba")
+                    ButtonLabel("Volver a como estaba")
                 }
             }
         }
@@ -436,7 +434,7 @@ private fun ModsTab(state: UiState, vm: MainViewModel, openUrl: (String) -> Unit
                 Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text("★ ${state.updatable.size} con actualización", modifier = Modifier.weight(1f),
                         style = MaterialTheme.typography.titleMedium.copy(fontFamily = FontFamily.Default), color = Block.Gold)
-                    BlockButton(onClick = vm::updateAll, style = BlockStyle.Gold, enabled = state.busy.isEmpty()) { Text("Actualizar todo") }
+                    BlockButton(onClick = vm::updateAll, style = BlockStyle.Gold, enabled = state.busy.isEmpty()) { ButtonLabel("Actualizar todo") }
                 }
             }
         }
@@ -473,8 +471,8 @@ private fun ModsTab(state: UiState, vm: MainViewModel, openUrl: (String) -> Unit
                         "Sin él, el juego no va a cargar. Después usa «Reparar».", color = Block.Gold)
                 }
             },
-            confirmButton = { BlockButton(onClick = { vm.deleteMod(mod); toDelete = null }, style = BlockStyle.Redstone) { Text("Borrar") } },
-            dismissButton = { TextButton(onClick = { toDelete = null }) { Text("Cancelar") } },
+            confirmButton = { BlockButton(onClick = { vm.deleteMod(mod); toDelete = null }, style = BlockStyle.Redstone) { ButtonLabel("Borrar") } },
+            dismissButton = { TextButton(onClick = { toDelete = null }) { ButtonLabel("Cancelar") } },
         )
     }
     toDisable?.let { (mod, deps) ->
@@ -487,13 +485,13 @@ private fun ModsTab(state: UiState, vm: MainViewModel, openUrl: (String) -> Unit
             },
             confirmButton = {
                 BlockButton(onClick = { vm.disableWithDependents(mod); toDisable = null }, style = BlockStyle.Redstone) {
-                    Text("Desactivar ${if (deps.size > 1) "todos" else "ambos"}")
+                    ButtonLabel("Desactivar ${if (deps.size > 1) "todos" else "ambos"}")
                 }
             },
             dismissButton = {
                 Row {
-                    TextButton(onClick = { vm.toggleMod(mod); toDisable = null }) { Text("Solo este") }
-                    TextButton(onClick = { toDisable = null }) { Text("Cancelar") }
+                    TextButton(onClick = { vm.toggleMod(mod); toDisable = null }) { ButtonLabel("Solo este") }
+                    TextButton(onClick = { toDisable = null }) { ButtonLabel("Cancelar") }
                 }
             },
         )
@@ -520,13 +518,49 @@ private fun ModsTab(state: UiState, vm: MainViewModel, openUrl: (String) -> Unit
                         style = MaterialTheme.typography.bodySmall, color = Block.TextDim)
                 }
             },
-            confirmButton = { BlockButton(onClick = vm::restoreLast) { Text("Volver") } },
-            dismissButton = { TextButton(onClick = vm::closeRestore) { Text("Cancelar") } },
+            confirmButton = { BlockButton(onClick = vm::restoreLast) { ButtonLabel("Volver") } },
+            dismissButton = { TextButton(onClick = vm::closeRestore) { ButtonLabel("Cancelar") } },
         )
     }
     state.versionsFor?.let { mod -> VersionsDialog(mod, state, vm) }
     if (state.repairOpen) RepairDialog(state, vm)
     if (state.logOpen) GameLogDialog(state, vm)
+}
+
+/** Compact, collapsible tip on server installations: create a single-player profile, or stop showing it. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SinglePlayerTip(state: UiState, vm: MainViewModel) {
+    var open by rememberSaveable { mutableStateOf(false) }
+    BlockCard(Modifier.fillMaxWidth(), face = Block.StoneDark) {
+        Column(Modifier.padding(start = 10.dp, end = 2.dp, top = 2.dp, bottom = if (open) 10.dp else 2.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.weight(1f).clickable { open = !open }.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.Person, null, Modifier.size(18.dp), tint = Block.Diamond)
+                    Spacer(Modifier.width(6.dp))
+                    Text("¿Jugar solo con otros mods?", style = MaterialTheme.typography.bodyMedium, color = Block.Diamond,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                    Icon(if (open) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
+                        if (open) "Ocultar" else "Ver más", tint = Block.Diamond)
+                }
+                IconButton(onClick = vm::dismissSinglePlayerTip) { Icon(Icons.Default.Close, "No mostrar más", tint = Block.TextDim) }
+            }
+            if (open) {
+                val names = state.serverPacks.map { ServerPacks.serverName(it.name) }
+                Text("Este es el perfil del servidor" + (if (names.isNotEmpty()) " (${names.joinToString()})" else "") +
+                    ". AutoModpack y los mods del servidor no se tocan. Para jugar solo con otros mods sin romper la conexión, crea un perfil aparte.",
+                    style = MaterialTheme.typography.bodySmall, color = Block.TextDim, modifier = Modifier.padding(end = 8.dp))
+                Spacer(Modifier.height(8.dp))
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp),
+                    itemVerticalAlignment = Alignment.CenterVertically) {
+                    BlockButton(onClick = vm::openSinglePlayer, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)) {
+                        ButtonLabel("Crear perfil para un jugador")
+                    }
+                    TextButton(onClick = vm::dismissSinglePlayerTip) { ButtonLabel("No mostrar más") }
+                }
+            }
+        }
+    }
 }
 
 @Composable
@@ -554,9 +588,9 @@ private fun SinglePlayerDialog(state: UiState, vm: MainViewModel) {
             }
         },
         confirmButton = {
-            if (busy == null) BlockButton(onClick = { vm.createSinglePlayer(name, mods, pack, worlds) }, enabled = name.isNotBlank()) { Text("Crear") }
+            if (busy == null) BlockButton(onClick = { vm.createSinglePlayer(name, mods, pack, worlds) }, enabled = name.isNotBlank()) { ButtonLabel("Crear") }
         },
-        dismissButton = { if (busy == null) TextButton(onClick = vm::closeSinglePlayer) { Text("Cancelar") } },
+        dismissButton = { if (busy == null) TextButton(onClick = vm::closeSinglePlayer) { ButtonLabel("Cancelar") } },
     )
 }
 
@@ -592,11 +626,11 @@ private fun UpdateConfirmDialog(c: UpdateConfirm, vm: MainViewModel) {
         confirmButton = {
             Column(horizontalAlignment = Alignment.End) {
                 BlockButton(onClick = { vm.confirmUpdates(false) }, style = BlockStyle.Redstone) {
-                    Text(if (single) "Cambiar igual" else "Actualizar todos igual")
+                    ButtonLabel(if (single) "Cambiar igual" else "Actualizar todos igual")
                 }
                 val safe = c.safe.size
-                if (!single && safe > 0) TextButton(onClick = { vm.confirmUpdates(true) }) { Text("Solo los seguros ($safe)") }
-                TextButton(onClick = vm::cancelUpdates) { Text("Cancelar") }
+                if (!single && safe > 0) TextButton(onClick = { vm.confirmUpdates(true) }) { ButtonLabel("Solo los seguros ($safe)") }
+                TextButton(onClick = vm::cancelUpdates) { ButtonLabel("Cancelar") }
             }
         },
     )
@@ -625,7 +659,7 @@ private fun WorldsTab(state: UiState, vm: MainViewModel) {
                             Text(b.levelName, color = Block.TextDim, style = MaterialTheme.typography.bodySmall)
                         }
                         BlockButton(onClick = { vm.restoreBackup(b) }, style = BlockStyle.Stone, enabled = state.worldBusy == null,
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)) { Text("Restaurar") }
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)) { ButtonLabel("Restaurar") }
                     }
                 }
             }
@@ -637,12 +671,13 @@ private fun WorldsTab(state: UiState, vm: MainViewModel) {
             title = { Text("¿Usar el level.dat anterior?") },
             text = { Text("Minecraft guarda una copia del archivo principal del mundo de la vez anterior (level.dat_old). " +
                 "Se pone en lugar del actual; el actual no se borra, queda como level.dat_dañado. Haz antes un respaldo.") },
-            confirmButton = { BlockButton(onClick = { vm.restoreOldLevel(w); confirmOld = null }) { Text("Usar el anterior") } },
-            dismissButton = { TextButton(onClick = { confirmOld = null }) { Text("Cancelar") } },
+            confirmButton = { BlockButton(onClick = { vm.restoreOldLevel(w); confirmOld = null }) { ButtonLabel("Usar el anterior") } },
+            dismissButton = { TextButton(onClick = { confirmOld = null }) { ButtonLabel("Cancelar") } },
         )
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun WorldCard(w: WorldInfo, state: UiState, vm: MainViewModel, onRestoreOld: () -> Unit) {
     val diffs = remember(w, state.mods) { Worlds.diff(w, state.mods, state.mcVersion) }
@@ -673,16 +708,16 @@ private fun WorldCard(w: WorldInfo, state: UiState, vm: MainViewModel, onRestore
                         )
                         val m = d.mod
                         if (m != null && m.source != null && m.projectId != null && d.installed != null) {
-                            TextButton(onClick = { vm.openVersions(m) }) { Text("Cambiar") }
+                            TextButton(onClick = { vm.openVersions(m) }) { ButtonLabel("Cambiar") }
                         }
                     }
                 }
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 BlockButton(onClick = { vm.backupWorld(w) }, style = BlockStyle.Grass, enabled = state.worldBusy == null,
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)) { Text("Respaldar") }
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)) { ButtonLabel("Respaldar") }
                 if (w.hasOld && w.oldOk) BlockButton(onClick = onRestoreOld, style = BlockStyle.Stone, enabled = state.worldBusy == null,
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)) { Text("Usar level.dat anterior") }
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)) { ButtonLabel("Usar level.dat anterior") }
             }
         }
     }
@@ -722,15 +757,15 @@ private fun VersionsDialog(mod: InstalledMod, state: UiState, vm: MainViewModel)
             }
         },
         confirmButton = {},
-        dismissButton = { TextButton(onClick = vm::closeVersions) { Text("Cerrar") } },
+        dismissButton = { TextButton(onClick = vm::closeVersions) { ButtonLabel("Cerrar") } },
     )
     pick?.let { f ->
         AlertDialog(
             onDismissRequest = { pick = null },
             title = { Text("¿Instalar ${f.versionName}?") },
             text = { Text("Reemplaza a ${mod.fileName}. Si es otra versión mayor, haz antes una copia de tus mundos (carpeta saves).") },
-            confirmButton = { BlockButton(onClick = { vm.chooseVersion(f); pick = null }) { Text("Instalar") } },
-            dismissButton = { TextButton(onClick = { pick = null }) { Text("Cancelar") } },
+            confirmButton = { BlockButton(onClick = { vm.chooseVersion(f); pick = null }) { ButtonLabel("Instalar") } },
+            dismissButton = { TextButton(onClick = { pick = null }) { ButtonLabel("Cancelar") } },
         )
     }
 }
@@ -765,7 +800,7 @@ private fun GameLogDialog(state: UiState, vm: MainViewModel) {
                             Text("✎ Aprendido: «$mod» necesita «$dep». La próxima vez que instales o repares $mod, la app agrega $dep sola.",
                                 style = MaterialTheme.typography.bodySmall, color = Block.Diamond)
                         }
-                        TextButton(onClick = { showRaw = !showRaw }) { Text(if (showRaw) "Ocultar detalle" else "Ver detalle técnico") }
+                        TextButton(onClick = { showRaw = !showRaw }) { ButtonLabel(if (showRaw) "Ocultar detalle" else "Ver detalle técnico") }
                         if (showRaw) Text(r.excerpt, style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace, fontSize = 10.sp),
                             color = Block.TextDim)
                     }
@@ -774,11 +809,11 @@ private fun GameLogDialog(state: UiState, vm: MainViewModel) {
         },
         confirmButton = {
             if (r != null) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                TextButton(onClick = vm::shareGameLog) { Text("Compartir") }
-                BlockButton(onClick = vm::repairFromLog) { Text("Reparar") }
+                TextButton(onClick = vm::shareGameLog) { ButtonLabel("Compartir") }
+                BlockButton(onClick = vm::repairFromLog) { ButtonLabel("Reparar") }
             }
         },
-        dismissButton = { TextButton(onClick = vm::closeGameLog) { Text("Cerrar") } },
+        dismissButton = { TextButton(onClick = vm::closeGameLog) { ButtonLabel("Cerrar") } },
     )
 }
 
@@ -846,10 +881,10 @@ private fun RepairDialog(state: UiState, vm: MainViewModel) {
         },
         confirmButton = {
             if (!working && !problems.isNullOrEmpty() && problems.any { it.fix != null }) {
-                BlockButton(onClick = vm::applyRepair) { Text("Reparar todo") }
+                BlockButton(onClick = vm::applyRepair) { ButtonLabel("Reparar todo") }
             }
         },
-        dismissButton = { if (!working) TextButton(onClick = vm::closeRepair) { Text("Cerrar") } },
+        dismissButton = { if (!working) TextButton(onClick = vm::closeRepair) { ButtonLabel("Cerrar") } },
     )
 }
 
@@ -899,7 +934,7 @@ private fun InstalledModCard(
                     BlockButton(onClick = onUpdate, style = if (mod.majorUpdate) BlockStyle.Stone else BlockStyle.Gold, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)) {
                         Icon(Icons.Default.SystemUpdateAlt, null, Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Actualizar")
+                        ButtonLabel("Actualizar")
                     }
                 }
             }
@@ -994,9 +1029,9 @@ private fun InstallConfirmDialog(hit: ModHit, state: UiState, vm: MainViewModel)
         },
         confirmButton = {
             Column(horizontalAlignment = Alignment.End) {
-                BlockButton(onClick = vm::openSinglePlayer) { Text("Crear perfil para un jugador") }
-                TextButton(onClick = vm::confirmInstall) { Text("Instalar igual aquí") }
-                TextButton(onClick = vm::cancelInstall) { Text("Cancelar") }
+                BlockButton(onClick = vm::openSinglePlayer) { ButtonLabel("Crear perfil para un jugador") }
+                TextButton(onClick = vm::confirmInstall) { ButtonLabel("Instalar igual aquí") }
+                TextButton(onClick = vm::cancelInstall) { ButtonLabel("Cancelar") }
             }
         },
     )
@@ -1029,7 +1064,7 @@ private fun ModHitCard(hit: ModHit, installed: Boolean, progress: String?, onIns
                     else -> BlockButton(onClick = onInstall, contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)) {
                         Icon(Icons.Default.Download, null, Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Instalar")
+                        ButtonLabel("Instalar")
                     }
                 }
             }
@@ -1044,6 +1079,7 @@ private fun SettingsDialog(
     onSaveKey: (String) -> Unit,
     onChangeFolder: () -> Unit,
     onCheckUpdate: () -> Unit,
+    onSinglePlayerTip: (Boolean) -> Unit,
     openUrl: (String) -> Unit,
 ) {
     var key by remember { mutableStateOf(state.curseForgeKey) }
@@ -1055,11 +1091,11 @@ private fun SettingsDialog(
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text("Carpeta: ${state.folderName ?: "sin elegir"}", style = MaterialTheme.typography.bodyMedium)
-                BlockButton(onClick = onChangeFolder, style = BlockStyle.Stone) { Text("Cambiar carpeta") }
+                BlockButton(onClick = onChangeFolder, style = BlockStyle.Stone) { ButtonLabel("Cambiar carpeta") }
                 Text("API key de CurseForge", fontWeight = FontWeight.SemiBold)
                 Text("Sirve para buscar en CurseForge y reconocer y actualizar los mods que vienen de ahí. Es gratis: créala en la consola de CurseForge para desarrolladores. Se guarda solo en este teléfono.",
                     style = MaterialTheme.typography.bodySmall)
-                TextButton(onClick = { openUrl("https://console.curseforge.com/") }) { Text("Abrir console.curseforge.com") }
+                TextButton(onClick = { openUrl("https://console.curseforge.com/") }) { ButtonLabel("Abrir console.curseforge.com") }
                 OutlinedTextField(
                     value = key,
                     onValueChange = { key = it },
@@ -1068,13 +1104,19 @@ private fun SettingsDialog(
                     visualTransformation = PasswordVisualTransformation(),
                     modifier = Modifier.fillMaxWidth(),
                 )
+                Text("Perfiles de servidor", fontWeight = FontWeight.SemiBold)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Sugerir crear un perfil para un jugador", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                    Spacer(Modifier.width(8.dp))
+                    Switch(checked = !state.singlePlayerTipHidden, onCheckedChange = onSinglePlayerTip)
+                }
                 Text("App", fontWeight = FontWeight.SemiBold)
                 Text("Versión ${com.pojavmods.manager.data.AppUpdater.currentVersion}", style = MaterialTheme.typography.bodySmall)
-                BlockButton(onClick = onCheckUpdate, style = BlockStyle.Stone) { Text("Buscar actualizaciones") }
+                BlockButton(onClick = onCheckUpdate, style = BlockStyle.Stone) { ButtonLabel("Buscar actualizaciones") }
             }
         },
-        confirmButton = { BlockButton(onClick = { onSaveKey(key); onDismiss() }) { Text("Guardar") } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cerrar") } },
+        confirmButton = { BlockButton(onClick = { onSaveKey(key); onDismiss() }) { ButtonLabel("Guardar") } },
+        dismissButton = { TextButton(onClick = onDismiss) { ButtonLabel("Cerrar") } },
     )
 }
 

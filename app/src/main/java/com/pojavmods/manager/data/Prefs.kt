@@ -28,6 +28,16 @@ class Prefs(context: Context) {
         get() = sp.getString("notified_version", null)
         set(v) = sp.edit().putString("notified_version", v).apply()
 
+    /** «No mostrar más» on the single-player profile tip of server installations. */
+    var singlePlayerTipHidden: Boolean
+        get() = sp.getBoolean("sp_tip_hidden", false)
+        set(v) = sp.edit().putBoolean("sp_tip_hidden", v).apply()
+
+    /** Server installations (path keys) for which a single-player profile was already created. */
+    var singlePlayerCreatedFor: Set<String>
+        get() = sp.getStringSet("sp_created", emptySet()).orEmpty().toSet()
+        set(v) = sp.edit().putStringSet("sp_created", v).apply()
+
     /** Dependencies found in game logs that mods don't declare: mod id → mod ids it needs. */
     fun learnedDeps(): Map<String, Set<String>> = LearnedDeps.parse(sp.getString("learned_deps", null))
 

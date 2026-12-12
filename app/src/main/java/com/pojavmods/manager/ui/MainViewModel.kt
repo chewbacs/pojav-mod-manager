@@ -104,7 +104,16 @@ data class UiState(
     val installConfirm: ModHit? = null,
     val singlePlayerOpen: Boolean = false,
     val singlePlayerBusy: String? = null,
+    /** «No mostrar más» on the single-player tip. */
+    val singlePlayerTipHidden: Boolean = false,
+    val singlePlayerCreatedFor: Set<String> = emptySet(),
 ) {
+    /** The current server installation already has a single-player profile next to it (made by this app: key «pojavmods-…»). */
+    val singlePlayerExists: Boolean get() = current?.key in singlePlayerCreatedFor ||
+        installations.any { i -> i.key != current?.key && i.profiles.any { it.key.startsWith("pojavmods-") } }
+
+    val showSinglePlayerTip: Boolean get() = current?.server == true && !singlePlayerTipHidden && !singlePlayerExists
+
     val serverPackFiles: List<String> get() = serverPacks.flatMap { it.files }
 
     val presentKeys: Set<String> get() = mods.mapNotNull { it.key }.toSet()
@@ -138,7 +147,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** One change to a mods folder at a time, so each restore point sees the state before its own change. */
     private val modsLock = Mutex()
 
-    private val _state = MutableStateFlow(UiState(source = prefs.source, curseForgeKey = prefs.curseForgeKey))
+    private val _state = MutableStateFlow(UiState(source = prefs.source, curseForgeKey = prefs.curseForgeKey,
+        singlePlayerTipHidden = prefs.singlePlayerTipHidden, singlePlayerCreatedFor = prefs.singlePlayerCreatedFor))
     val state: StateFlow<UiState> = _state
 
     init {
@@ -691,6 +701,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    fun showMessage(msg: String) = _state.update { it.copy(message = msg, manualUrl = null) }
+
     fun consumeMessage() = _state.update { it.copy(message = null, manualUrl = null) }
 
     fun search(reset: Boolean) {
@@ -754,6 +766,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         doInstall(hit)
     }
 
+    fun setSinglePlayerTipHidden(hidden: Boolean) {
+        prefs.singlePlayerTipHidden = hidden
+        _state.update { it.copy(singlePlayerTipHidden = hidden) }
+    }
+
+    fun dismissSinglePlayerTip() {
+        setSinglePlayerTipHidden(true)
+        showMessage("Listo, no se muestra más. Puedes volver a activarlo en Ajustes.")
+    }
+
     fun openSinglePlayer() = _state.update { it.copy(singlePlayerOpen = true, installConfirm = null) }
     fun closeSinglePlayer() = _state.update { it.copy(singlePlayerOpen = false) }
 
@@ -769,7 +791,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         _state.update { it.copy(singlePlayerBusy = msg) }
                     }
                 }
-                _state.update { it.copy(singlePlayerOpen = false,
+                prefs.singlePlayerCreatedFor = prefs.singlePlayerCreatedFor + inst.key
+                _state.update { it.copy(singlePlayerOpen = false, singlePlayerCreatedFor = prefs.singlePlayerCreatedFor,
                     message = "Listo: perfil «${name.trim().ifBlank { "Un jugador" }}» (carpeta ${path.last()}). " +
                         "Ábrelo en PojavLauncher eligiéndolo en la lista de perfiles; el del servidor queda igual.") }
                 refreshInstallations()

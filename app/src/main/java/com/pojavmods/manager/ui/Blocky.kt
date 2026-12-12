@@ -1,5 +1,7 @@
 package com.pojavmods.manager.ui
 
+import androidx.compose.ui.text.style.TextOverflow
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -87,6 +89,11 @@ fun BlockButton(
         }
     }
 }
+
+/** A button's text: always on one line, so labels never split on narrow phones or with a larger font. */
+@Composable
+fun ButtonLabel(text: String, modifier: Modifier = Modifier) =
+    Text(text, modifier, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
 
 /** A stone panel with a bevelled border. */
 @Composable

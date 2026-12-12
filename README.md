@@ -29,7 +29,9 @@ nuevo compatible (CurseForge). Lo no identificado se nombra con `fabric.mod.json
   nombrando el mundo y no se sigue sin confirmar.
 - **Servidor (AutoModpack):** AutoModpack y los jars de `automodpack/modpacks/*/mods/` quedan como
   «Del servidor» (fuera de Actualizar todo). Se puede crear un perfil para un jugador (copia del
-  perfil en `launcher_profiles.json`, respaldado antes, con `gameDir` en `custom_instances/`), y se
+  perfil en `launcher_profiles.json`, respaldado antes, con `gameDir` en `custom_instances/`); la
+  sugerencia es una fila que se expande, se descarta con «No mostrar más» (se reactiva en Ajustes) y
+  no aparece si ese perfil ya existe. Se
   avisa antes de instalar en el perfil del servidor un mod que el servidor no tiene.
 - **Dependencias aprendidas:** cuando el log muestra que a un mod le falta otro que no declara
   (`NoClassDefFoundError`), se recuerda y se instala junto con ese mod la próxima vez.
