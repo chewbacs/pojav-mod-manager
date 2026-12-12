@@ -77,6 +77,6 @@ object ServerPacks {
         var n = 2
         while (profiles.has(key)) key = "pojavmods-" + folderName(name).lowercase().replace(' ', '-') + "-" + n++
         profiles.put(key, copy)
-        return root.toString(2) to key
+        return root.toString(2).replace("\\/", "/") to key
     }
 }

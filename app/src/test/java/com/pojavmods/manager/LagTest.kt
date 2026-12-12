@@ -26,7 +26,8 @@ class LagTest {
 
     @Test fun heaviestEnabledMods() {
         fun m(n: String, size: Long, on: Boolean = true) = InstalledMod("$n.jar", size, on, n, null)
-        val list = GameLogs.heaviest(listOf(m("spawn", 83_000_000), m("boh", 88_000_000, on = false), m("jei", 1_000_000), m("create", 15_000_000)), 2)
+        val list = GameLogs.heaviest(listOf(m("spawn", 83_000_000), m("boh", 88_000_000, on = false), m("jei", 1_000_000),
+            m("create", 15_000_000), m("alexscaves", 75_000_000).copy(fromServer = true)), 2)
         assertEquals(listOf("spawn", "create"), list.map { it.name })
     }
 }

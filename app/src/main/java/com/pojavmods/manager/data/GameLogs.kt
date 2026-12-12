@@ -70,7 +70,7 @@ object GameLogs {
 
     /** The biggest enabled mods, the usual suspects when the game can't keep up. */
     fun heaviest(mods: List<InstalledMod>, n: Int = 5): List<InstalledMod> =
-        mods.filter { it.enabled && it.size > 0 }.sortedByDescending { it.size }.take(n)
+        mods.filter { it.enabled && it.size > 0 && !it.fromServer }.sortedByDescending { it.size }.take(n)
 
     private val FORGE_MISSING = Regex("""Mod ID: '([^']+)', Requested by: '([^']+)', Expected range: '([^']*)', Actual version: '([^']*)'""")
     private val FABRIC_REQUIRES = Regex("""Mod '([^']+)' \(([^)]+)\) \S+ requires (?:version \S+|any version|version (?:[^ ]+ or later)) of(?: mod)? '?([^',]+?)'? \(?([a-z0-9_\-]*)\)?,? which is missing""")

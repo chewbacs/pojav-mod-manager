@@ -596,9 +596,9 @@ private fun UpdateConfirmDialog(c: UpdateConfirm, vm: MainViewModel) {
                 }
                 val safe = c.safe.size
                 if (!single && safe > 0) TextButton(onClick = { vm.confirmUpdates(true) }) { Text("Solo los seguros ($safe)") }
+                TextButton(onClick = vm::cancelUpdates) { Text("Cancelar") }
             }
         },
-        dismissButton = { TextButton(onClick = vm::cancelUpdates) { Text("Cancelar") } },
     )
 }
 
@@ -996,9 +996,9 @@ private fun InstallConfirmDialog(hit: ModHit, state: UiState, vm: MainViewModel)
             Column(horizontalAlignment = Alignment.End) {
                 BlockButton(onClick = vm::openSinglePlayer) { Text("Crear perfil para un jugador") }
                 TextButton(onClick = vm::confirmInstall) { Text("Instalar igual aquí") }
+                TextButton(onClick = vm::cancelInstall) { Text("Cancelar") }
             }
         },
-        dismissButton = { TextButton(onClick = vm::cancelInstall) { Text("Cancelar") } },
     )
 }
 

@@ -106,6 +106,7 @@ object Snapshots {
         var n = 2
         while (root.findFile(id) != null) id = SimpleDateFormat("yyyy-MM-dd_HHmmss", Locale.US).format(Date(now)) + "_" + n++
         val dir = root.createDirectory(id) ?: error("No se pudo crear el punto de restauración")
+        id = dir.name ?: id // the provider may rename it if the name is taken
         val saved = mutableListOf<String>()
         try {
             for (name in willRemove.distinct()) {

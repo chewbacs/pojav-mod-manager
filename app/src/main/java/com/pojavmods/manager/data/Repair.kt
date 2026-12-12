@@ -114,7 +114,8 @@ class Repair(private val folder: GameFolder, private val prefs: Prefs, private v
             val whoNames = dependents.map { it.name }.ifEmpty { listOfNotNull(logWho[id]) }
             val disabled = mods.firstOrNull { m -> !m.enabled && m.jar?.let { it.valid && it.provided.containsKey(id) } == true }
             if (disabled != null) {
-                addNeed(problems, whoNames, disabled.name, "${disabled.name} está desactivado.",
+                addNeed(problems, whoNames, disabled.name, "${disabled.name} está desactivado." +
+                    if (id in learnedIds) " (Dependencia aprendida de un error anterior: el mod no la declara.)" else "",
                     Fix.Enable(disabled.fileName, disabled.name))
                 continue
             }

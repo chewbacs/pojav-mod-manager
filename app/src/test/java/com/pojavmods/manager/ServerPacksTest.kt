@@ -51,6 +51,7 @@ class ServerPacksTest {
         assertEquals("abc", JSONObject(out).getString("selectedProfile"))
         val (out2, key2) = ServerPacks.addProfile(out, "abc", "Un jugador", "./custom_instances/Un jugador 2")
         assertTrue(key2 != key && JSONObject(out2).getJSONObject("profiles").length() == 3)
+        assertFalse(out.contains("\\/"))
     }
 
     @Test fun serverNameAndFolder() {

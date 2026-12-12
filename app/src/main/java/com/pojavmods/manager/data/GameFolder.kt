@@ -114,13 +114,14 @@ class GameFolder(private val context: Context, val treeUri: Uri) {
         write(bak) { it.write(json.toByteArray()) }
 
         val base = ServerPacks.folderName(name)
-        val instances = resolve(mc + "custom_instances", true) ?: error("No se pudo crear custom_instances")
+        // Pojav resolves gameDir against its root: custom_instances/ sits next to .minecraft (or inside the picked .minecraft).
+        val instances = resolve(listOf("custom_instances"), true) ?: error("No se pudo crear custom_instances")
         var dirName = base
         var n = 2
         while (instances.findFile(dirName) != null) dirName = "$base ${n++}"
-        val path = mc + "custom_instances" + dirName
+        val path = listOf("custom_instances", dirName)
         resolve(path, true) ?: error("No se pudo crear la carpeta $dirName")
-        val gameDir = "./" + (mc + "custom_instances" + dirName).joinToString("/")
+        val gameDir = "./" + (if (mc.isEmpty()) ".minecraft/" else "") + "custom_instances/$dirName"
 
         val modsDir = resolve(path + "mods", true) ?: error("No se pudo crear mods/")
         val copied = mutableSetOf<String>()

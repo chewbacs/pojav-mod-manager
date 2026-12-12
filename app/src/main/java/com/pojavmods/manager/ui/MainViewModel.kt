@@ -42,6 +42,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 data class UiState(
     val folderName: String? = null,
@@ -133,6 +135,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private var folder: GameFolder? = null
     private var searchJob: Job? = null
     private var scanJob: Job? = null
+    /** One change to a mods folder at a time, so each restore point sees the state before its own change. */
+    private val modsLock = Mutex()
 
     private val _state = MutableStateFlow(UiState(source = prefs.source, curseForgeKey = prefs.curseForgeKey))
     val state: StateFlow<UiState> = _state
@@ -449,9 +453,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** Enabled mods that stop loading without [mod]. */
     fun dependentsOf(mod: InstalledMod): List<InstalledMod> = Repair.dependentsOf(mod, _state.value.mods, _state.value.loader)
 
-    /** Disables [mod] and the mods that need it, so the game still loads. */
+    /** Disables [mod] and the mods that need it, so the game still loads (one restore point for all). */
     fun disableWithDependents(mod: InstalledMod) {
-        (listOf(mod) + dependentsOf(mod)).forEach { if (it.enabled) toggleMod(it) }
+        val all = (listOf(mod) + dependentsOf(mod)).filter { it.enabled }
+        modifyMod(mod) { path ->
+            checkpoint(folder!!, path, "Desactivar ${all.joinToString { it.name }}", kind = "toggle")
+            for (m in all) {
+                val newName = Repair.setEnabled(folder!!, prefs, path, m.fileName, false)
+                _state.update { s -> s.copy(mods = s.mods.map { if (it.fileName == m.fileName) it.copy(fileName = newName, enabled = false) else it }) }
+            }
+        }
     }
 
     fun update(mod: InstalledMod) = mod.update?.let { guardedUpdates(listOf(mod to it), "Actualizar ${mod.name}", mod.majorUpdate) }
@@ -592,7 +603,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val inst = _state.value.current ?: return
         viewModelScope.launch {
             try {
-                withContext(Dispatchers.IO) { op(inst.path) }
+                modsLock.withLock { withContext(Dispatchers.IO) { op(inst.path) } }
                 refreshRestorePoints()
                 if (_state.value.mods.any { it.fileName == mod.fileName }) {
                     _state.update { s -> s.copy(mods = s.mods.filterNot { it.fileName == mod.fileName }) }
@@ -644,8 +655,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         _state.update { it.copy(restorePreview = null, restoreBusy = "Volviendo atrás…") }
         viewModelScope.launch {
             try {
-                val plan = withContext(Dispatchers.IO) {
-                    Snapshots.restore(f, prefs, inst.path, point) { msg -> _state.update { it.copy(restoreBusy = msg) } }
+                val plan = modsLock.withLock {
+                    withContext(Dispatchers.IO) {
+                        Snapshots.restore(f, prefs, inst.path, point) { msg -> _state.update { it.copy(restoreBusy = msg) } }
+                    }
                 }
                 val n = plan.rename.size + plan.copyBack.size + plan.delete.size
                 _state.update { it.copy(message = "Listo: mods como antes de «${point.label}» ($n cambio${if (n != 1) "s" else ""})" +
