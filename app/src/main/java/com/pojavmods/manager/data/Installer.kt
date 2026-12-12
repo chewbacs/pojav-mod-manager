@@ -26,27 +26,82 @@ class Installer(
         val warnings = mutableListOf<String>()
         val keys = linkedMapOf<String, String>()
         val visited = present.toMutableSet()
+        val jars = mutableListOf<Pair<String, JarInfo>>()
 
-        fun installProject(id: String, name: String?) {
-            if (!visited.add("${source.name}:$id") && name == null) return
-            val displayName = name ?: titleOf(source, id).first
+        fun installProject(src: Source, id: String, name: String?) {
+            if (!visited.add("${src.name}:$id") && name == null) return
+            val displayName = name ?: titleOf(src, id).first
             progress("Buscando $displayName…")
-            val file = bestFile(source, id, mc, loader) ?: throw NoCompatibleFileException(displayName)
-            installFile(file, displayName, path, enabled = true, progress)?.let {
+            val file = bestFile(src, id, mc, loader) ?: throw NoCompatibleFileException(displayName)
+            installFile(file, displayName, path, enabled = true, progress) { jars += displayName to it }?.let {
                 installed += it
                 keys[it] = "${file.source.name}:${file.projectId}"
             }
             for (dep in file.requiredProjectIds) {
                 try {
-                    installProject(dep, null)
+                    installProject(src, dep, null)
                 } catch (e: Exception) {
                     warnings += "dependencia de $displayName: ${e.message}"
                 }
             }
         }
 
-        installProject(projectId, title)
+        installProject(source, projectId, title)
+        resolveJarDeps(jars, path, mc, loader, visited, warnings, progress) { src, id, name -> installProject(src, id, name) }
         return Result(installed, warnings, keys)
+    }
+
+    /**
+     * Dependencies the downloaded jars declare (mods.toml, fabric.mod.json…) that the site does not list:
+     * finds each missing one on Modrinth/CurseForge and installs it with [installProject], until nothing is missing.
+     */
+    private fun resolveJarDeps(
+        jars: MutableList<Pair<String, JarInfo>>, path: List<String>, mc: String?, loader: Loader?,
+        visited: MutableSet<String>, warnings: MutableList<String>, progress: (String) -> Unit,
+        installProject: (Source, String, String) -> Unit,
+    ) {
+        if (jars.isEmpty()) return
+        val tried = mutableSetOf<String>()
+        var folderIds: Map<String, Boolean>? = null
+        while (true) {
+            val provided = jars.flatMap { it.second.provided.keys }.toSet()
+            val missing = missingDeps(jars, provided, loader).filterKeys { it !in tried }
+            if (missing.isEmpty()) return
+            val inFolder = folderIds ?: run { progress("Revisando dependencias…"); installedIds(path) }.also { folderIds = it }
+            for ((id, who) in missing) {
+                tried += id
+                val whoText = who.joinToString()
+                if (inFolder[id] == true) continue
+                if (inFolder[id] == false) {
+                    warnings += "$whoText necesita «$id», que está desactivado: actívalo"
+                    continue
+                }
+                progress("Buscando $id (lo pide $whoText)…")
+                val found = runCatching { DepLookup.find(id, mc, loader, curseForge) }.getOrNull()
+                if (found == null) {
+                    warnings += "$whoText necesita «$id» y no lo encontré para esta versión" +
+                        (if (curseForge == null) " en Modrinth" else "") + ": instálalo a mano o no va a cargar"
+                    continue
+                }
+                if ("${found.source.name}:${found.projectId}" in visited) continue
+                try {
+                    installProject(found.source, found.projectId, found.title)
+                } catch (e: Exception) {
+                    warnings += "${found.title} (lo pide $whoText): ${e.message}"
+                }
+            }
+        }
+    }
+
+    /** Mod id → enabled, for every jar already in the mods folder. */
+    private fun installedIds(path: List<String>): Map<String, Boolean> {
+        val out = mutableMapOf<String, Boolean>()
+        for (doc in folder.listJars(path)) {
+            val enabled = doc.name?.endsWith(".jar") == true
+            val info = ModScanner.jarInfo(folder, doc) ?: continue
+            for (id in info.provided.keys) out[id] = (out[id] ?: false) || enabled
+        }
+        return out
     }
 
     /** Replaces an installed mod with its update, keeping it enabled or disabled, and adds missing deps. */
@@ -55,7 +110,8 @@ class Installer(
 
     /** Puts [file] in place of [mod] (update or a chosen older version), keeping it enabled or disabled. */
     fun replace(mod: InstalledMod, file: ModFile, path: List<String>, mc: String?, loader: Loader?, present: Set<String>, progress: (String) -> Unit): Result {
-        installFile(file, mod.name, path, mod.enabled, progress)
+        val jars = mutableListOf<Pair<String, JarInfo>>()
+        installFile(file, mod.name, path, mod.enabled, progress) { jars += mod.name to it }
         if (!file.fileName.equals(mod.fileName.removeSuffix(".disabled"), ignoreCase = false)) {
             folder.findMod(path, mod.fileName)?.delete()
             prefs.forget(path, mod.fileName)
@@ -70,10 +126,20 @@ class Installer(
                 warnings += "dependencia de ${mod.name}: ${e.message}"
             }
         }
+        if (mod.enabled) {
+            val visited = present.toMutableSet()
+            resolveJarDeps(jars, path, mc, loader, visited, warnings, progress) { src, id, name ->
+                installed += install(src, id, name, path, mc, loader, visited, progress).also { r -> warnings += r.warnings }.installed
+            }
+        }
         return Result(installed, warnings)
     }
 
-    private fun installFile(file: ModFile, displayName: String, path: List<String>, enabled: Boolean, progress: (String) -> Unit): String? {
+    /** [read] gets the jar's metadata once it is downloaded (not called when the file was already there). */
+    private fun installFile(
+        file: ModFile, displayName: String, path: List<String>, enabled: Boolean, progress: (String) -> Unit,
+        read: (JarInfo) -> Unit = {},
+    ): String? {
         val url = file.url ?: throw ManualDownloadException(displayName, titleOf(file.source, file.projectId).second)
         val name = if (enabled) file.fileName else file.fileName + ".disabled"
         if (folder.findMod(path, name) != null) {
@@ -90,6 +156,7 @@ class Installer(
                     else "Descargando $displayName… " + "%.1f MB".format(mb),
                 )
             }
+            runCatching { JarInfo.of(tmp.readBytes()) }.getOrNull()?.takeIf { it.valid }?.let(read)
             progress("Guardando $displayName…")
             folder.writeMod(path, name) { out -> tmp.inputStream().use { it.copyTo(out) } }
         } finally {
@@ -110,6 +177,19 @@ class Installer(
             Source.CURSEFORGE -> requireCf().projectTitle(id)
         }
     }.getOrDefault(id to "")
+
+    companion object {
+        /** Required mod ids the [jars] declare that neither they nor [provided] supply → names of who needs them. */
+        fun missingDeps(jars: List<Pair<String, JarInfo>>, provided: Set<String>, loader: Loader?): Map<String, List<String>> {
+            val out = linkedMapOf<String, MutableList<String>>()
+            for ((name, jar) in jars) for (d in Repair.relevantDeps(jar, loader)) {
+                if (d.modId in Repair.BUILTIN || d.modId in provided) continue
+                if (loader == Loader.QUILT && d.modId.startsWith("fabric")) continue
+                out.getOrPut(d.modId) { mutableListOf() }.let { if (name !in it) it += name }
+            }
+            return out
+        }
+    }
 
     private fun requireCf() = curseForge ?: error("Falta la API key de CurseForge (Ajustes)")
 }

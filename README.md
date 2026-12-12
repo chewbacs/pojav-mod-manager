@@ -3,7 +3,8 @@
 **Descargar:** https://github.com/chewbacs/pojav-mod-manager/releases/latest/download/pojav-mods.apk
 
 App Android para buscar e instalar mods de Minecraft (Modrinth y CurseForge) directo en la
-carpeta de PojavLauncher, con sus dependencias obligatorias.
+carpeta de PojavLauncher, con sus dependencias obligatorias (las que declara el sitio y también las
+que el propio jar declara en `mods.toml` / `fabric.mod.json`).
 
 ## Cómo llega a la carpeta de Pojav
 PojavLauncher expone su carpeta de juego como `DocumentsProvider` (`FolderProvider`, con

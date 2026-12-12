@@ -109,7 +109,7 @@ class Repair(private val folder: GameFolder, private val prefs: Prefs, private v
                 continue
             }
             progress("Buscando $id…")
-            val found = runCatching { findOnline(id, mc, loader) }.getOrNull()
+            val found = runCatching { DepLookup.find(id, mc, loader, curseForge) }.getOrNull()
             if (found != null) {
                 addNeed(problems, whoNames, found.title, "No está instalado.", found)
             } else if (dependents.isEmpty()) {
@@ -190,7 +190,7 @@ class Repair(private val folder: GameFolder, private val prefs: Prefs, private v
         if (i >= 0) problems[i] = p else problems += p
     }
 
-    private fun norm(s: String) = s.lowercase().replace(Regex("""\(.*?\)|\[.*?]"""), "").replace(Regex("[^a-z0-9]"), "")
+    private fun norm(s: String) = DepLookup.norm(s)
 
     /** Applies the fixes; returns how many were applied and the ones that failed. */
     fun apply(
@@ -224,25 +224,6 @@ class Repair(private val folder: GameFolder, private val prefs: Prefs, private v
         return ok to failed
     }
 
-    private fun findOnline(id: String, mc: String?, loader: Loader?): Fix.Install? {
-        val slugs = listOf(id, id.replace('_', '-'), id.replace("_", "")).distinct()
-        for (s in slugs) {
-            val (pid, title) = ModrinthApi.lookup(s) ?: continue
-            if (ModrinthApi.bestFile(pid, mc, loader) != null) return Fix.Install(Source.MODRINTH, pid, title)
-        }
-        // Mod ids rarely match slugs exactly ("alexscaves" vs "alexs-caves"): search and compare loosely.
-        val key = norm(id)
-        val hit = runCatching { ModrinthApi.search(id.replace('_', ' '), mc, loader, 0, 10) }.getOrDefault(emptyList())
-            .firstOrNull { norm(it.pageUrl.substringAfterLast('/')) == key || norm(it.title) == key }
-        if (hit != null && ModrinthApi.bestFile(hit.id, mc, loader) != null) return Fix.Install(Source.MODRINTH, hit.id, hit.title)
-        val cf = curseForge ?: return null
-        for (s in slugs) {
-            val (pid, title) = runCatching { cf.bySlug(s) }.getOrNull() ?: continue
-            if (cf.bestFile(pid, mc, loader) != null) return Fix.Install(Source.CURSEFORGE, pid, title)
-        }
-        return null
-    }
-
     companion object {
         /** Provided by the game or the loader itself. */
         val BUILTIN = setOf(
@@ -268,8 +249,10 @@ class Repair(private val folder: GameFolder, private val prefs: Prefs, private v
         }
 
         /** Dependencies from the metadata the instance's loader actually reads. */
-        fun relevantDeps(m: InstalledMod, loader: Loader?): List<Dep> {
-            val deps = m.jar?.deps.orEmpty()
+        fun relevantDeps(m: InstalledMod, loader: Loader?): List<Dep> = relevantDeps(m.jar, loader)
+
+        fun relevantDeps(jar: JarInfo?, loader: Loader?): List<Dep> {
+            val deps = jar?.deps.orEmpty()
             if (loader == null) return deps.distinctBy { it.modId }
             val own = deps.filter { accepts(loader, it.loader, false) }
             val pick = when {

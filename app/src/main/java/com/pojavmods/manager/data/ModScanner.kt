@@ -10,11 +10,7 @@ class ModScanner(
         val docs = folder.listJars(inst.path)
         val infos = docs.mapIndexed { i, doc ->
             // Hashing a 70 MB jar is slow: reuse the result while the file is unchanged.
-            val cacheKey = "${doc.uri}|${doc.length()}|${doc.lastModified()}"
-            val info = cache[cacheKey] ?: run {
-                progress("Analizando mods ${i + 1}/${docs.size}…")
-                runCatching { JarInfo.of(folder.readBytes(doc)) }.getOrNull()?.also { cache[cacheKey] = it }
-            }
+            val info = jarInfo(folder, doc) { progress("Analizando mods ${i + 1}/${docs.size}…") }
             doc to info
         }
         val manifest = prefs.manifest(inst.path)
@@ -86,7 +82,16 @@ class ModScanner(
         return mods.sortedWith(compareBy({ it.update == null }, { it.name.lowercase() })) to warning
     }
 
-    private companion object {
-        val cache = java.util.concurrent.ConcurrentHashMap<String, JarInfo>()
+    companion object {
+        private val cache = java.util.concurrent.ConcurrentHashMap<String, JarInfo>()
+
+        /** Reads a jar's metadata, reusing the result while the file is unchanged. */
+        fun jarInfo(folder: GameFolder, doc: androidx.documentfile.provider.DocumentFile, reading: () -> Unit = {}): JarInfo? {
+            val cacheKey = "${doc.uri}|${doc.length()}|${doc.lastModified()}"
+            return cache[cacheKey] ?: run {
+                reading()
+                runCatching { JarInfo.of(folder.readBytes(doc)) }.getOrNull()?.also { cache[cacheKey] = it }
+            }
+        }
     }
 }
