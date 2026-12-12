@@ -54,7 +54,7 @@ class GameFolder(private val context: Context, val treeUri: Uri) {
 
         return byPath.map { (path, profiles) ->
             val name = if (path == mcPath) "Principal (.minecraft)" else path.last()
-            Installation(name, path, profiles.sortedBy { it.loader == null }, countMods(path))
+            Installation(name, path, profiles.sortedBy { it.loader == null }, countMods(path), isServer(path))
         }.filter { it.path == mcPath || it.profiles.isNotEmpty() || it.modCount > 0 || it.path.contains("custom_instances") }
     }
 
@@ -69,7 +69,7 @@ class GameFolder(private val context: Context, val treeUri: Uri) {
                 val (mc, loader) = parseVersionId(versionId)
                 val name = p.optString("name").ifBlank { versionId.ifBlank { key } }
                 p.optString("gameDir").takeIf { it.isNotBlank() && it != "null" } to
-                    ProfileInfo(name, versionId, mc, loader)
+                    ProfileInfo(name, versionId, mc, loader, key)
             }.toList()
         }.getOrDefault(emptyList())
     }
@@ -82,6 +82,72 @@ class GameFolder(private val context: Context, val treeUri: Uri) {
         if (rootPicked) return segs
         // Only .minecraft was picked: we can reach paths inside it, nothing else.
         return if (segs.firstOrNull() == ".minecraft") segs.drop(1) else null
+    }
+
+    private fun isServer(path: List<String>): Boolean =
+        resolve(path + "automodpack", false) != null ||
+            listJars(path).any { it.name?.lowercase()?.startsWith("automodpack") == true }
+
+    /** Where launcher_profiles.json is, as path segments from the picked tree. */
+    private val mcPath: List<String>
+        get() = if (tree.findFile(".minecraft")?.isDirectory == true) listOf(".minecraft") else emptyList()
+
+    /**
+     * Creates a single-player profile next to the server one [inst]: a new game folder in custom_instances/,
+     * a copy of [profile] in launcher_profiles.json pointing to it (the file is backed up first), and,
+     * if asked, a copy of the mods (without AutoModpack), of the server pack's mods and of the worlds.
+     * Returns the new folder's path.
+     */
+    fun createSinglePlayer(
+        inst: Installation, profile: ProfileInfo?, name: String, copyMods: Boolean, copyPack: Boolean, copyWorlds: Boolean,
+        progress: (String) -> Unit,
+    ): List<String> {
+        val mc = mcPath
+        val mcDir = resolve(mc, false) ?: error("No encuentro .minecraft")
+        val profilesFile = mcDir.findFile("launcher_profiles.json") ?: error("No encuentro launcher_profiles.json")
+        val json = openInput(profilesFile).use { it.readBytes().decodeToString() }
+
+        progress("Respaldando launcher_profiles.json…")
+        val stamp = java.text.SimpleDateFormat("yyyy-MM-dd_HHmmss", java.util.Locale.US).format(java.util.Date())
+        val bak = mcDir.createFile("application/octet-stream", "launcher_profiles.json.bak-$stamp")
+            ?: error("No se pudo respaldar launcher_profiles.json")
+        write(bak) { it.write(json.toByteArray()) }
+
+        val base = ServerPacks.folderName(name)
+        val instances = resolve(mc + "custom_instances", true) ?: error("No se pudo crear custom_instances")
+        var dirName = base
+        var n = 2
+        while (instances.findFile(dirName) != null) dirName = "$base ${n++}"
+        val path = mc + "custom_instances" + dirName
+        resolve(path, true) ?: error("No se pudo crear la carpeta $dirName")
+        val gameDir = "./" + (mc + "custom_instances" + dirName).joinToString("/")
+
+        val modsDir = resolve(path + "mods", true) ?: error("No se pudo crear mods/")
+        val copied = mutableSetOf<String>()
+        fun copyJar(src: DocumentFile) {
+            val fn = src.name ?: return
+            if (!copied.add(fn.removeSuffix(".disabled"))) return
+            progress("Copiando $fn…")
+            val out = modsDir.createFile("application/java-archive", fn) ?: error("No se pudo copiar $fn")
+            copy(src, out)
+        }
+        if (copyMods) listJars(inst.path).filter { !(it.name?.lowercase()?.startsWith("automodpack") ?: true) }.forEach(::copyJar)
+        if (copyPack) for (pack in ServerPacks.list(this, inst.path)) {
+            resolve(inst.path + "automodpack" + "modpacks" + pack.name + "mods", false)?.listFiles()
+                ?.filter { it.isFile && it.name?.endsWith(".jar") == true }?.forEach(::copyJar)
+        }
+        if (copyWorlds) resolve(inst.path + "saves", false)?.let { saves ->
+            val dest = resolve(path + "saves", true) ?: error("No se pudo crear saves/")
+            for (w in saves.listFiles().filter { it.isDirectory }) {
+                val target = dest.createDirectory(w.name ?: continue) ?: continue
+                Worlds.copyTree(this, w, target) { p -> progress("Mundo ${w.name}: $p") }
+            }
+        }
+
+        progress("Agregando el perfil…")
+        val (newJson, _) = ServerPacks.addProfile(json, profile?.key?.ifBlank { null }, name.trim().ifBlank { "Un jugador" }, gameDir)
+        context.contentResolver.openOutputStream(profilesFile.uri, "wt")!!.use { it.write(newJson.toByteArray()) }
+        return path
     }
 
     private fun countMods(path: List<String>): Int =

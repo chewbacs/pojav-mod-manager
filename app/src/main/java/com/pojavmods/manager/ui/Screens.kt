@@ -124,6 +124,7 @@ import com.pojavmods.manager.data.Source
 import com.pojavmods.manager.data.Versions
 import com.pojavmods.manager.data.WorldInfo
 import com.pojavmods.manager.data.Worlds
+import com.pojavmods.manager.data.ServerPacks
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -408,6 +409,16 @@ private fun ModsTab(state: UiState, vm: MainViewModel, openUrl: (String) -> Unit
                 }
             }
         }
+        if (state.current?.server == true) BlockCard(Modifier.fillMaxWidth(), face = Block.StoneDark) {
+            Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                val names = state.serverPacks.map { ServerPacks.serverName(it.name) }
+                Text("Perfil de servidor" + if (names.isNotEmpty()) " (${names.joinToString()})" else "",
+                    style = MaterialTheme.typography.titleSmall.copy(fontFamily = FontFamily.Default), color = Block.Diamond)
+                Text("AutoModpack y los mods del servidor no se tocan. Para jugar solo con otros mods sin romper la conexión, usa un perfil aparte.",
+                    style = MaterialTheme.typography.bodySmall, color = Block.TextDim)
+                TextButton(onClick = vm::openSinglePlayer) { Text("Crear perfil para un jugador") }
+            }
+        }
         state.restoreBusy?.let { b -> XpBar(); Text(b, style = MaterialTheme.typography.bodySmall, color = Block.Xp) }
         state.restorePoints.firstOrNull()?.let { p ->
             if (state.restoreBusy == null) Row(verticalAlignment = Alignment.CenterVertically) {
@@ -444,7 +455,7 @@ private fun ModsTab(state: UiState, vm: MainViewModel, openUrl: (String) -> Unit
                 },
                 onDelete = { toDelete = mod },
                 onUpdate = { vm.update(mod) },
-                onVersions = if (mod.source != null && mod.projectId != null) ({ vm.openVersions(mod) }) else null,
+                onVersions = if (mod.source != null && mod.projectId != null && !mod.fromServer) ({ vm.openVersions(mod) }) else null,
                 onOpen = mod.pageUrl?.let { url -> { openUrl(url) } },
             )
         }
@@ -488,6 +499,7 @@ private fun ModsTab(state: UiState, vm: MainViewModel, openUrl: (String) -> Unit
         )
     }
     state.updateConfirm?.let { c -> UpdateConfirmDialog(c, vm) }
+    if (state.singlePlayerOpen) SinglePlayerDialog(state, vm)
     state.restorePreview?.let { (point, plan) ->
         AlertDialog(
             onDismissRequest = vm::closeRestore,
@@ -515,6 +527,45 @@ private fun ModsTab(state: UiState, vm: MainViewModel, openUrl: (String) -> Unit
     state.versionsFor?.let { mod -> VersionsDialog(mod, state, vm) }
     if (state.repairOpen) RepairDialog(state, vm)
     if (state.logOpen) GameLogDialog(state, vm)
+}
+
+@Composable
+private fun SinglePlayerDialog(state: UiState, vm: MainViewModel) {
+    var name by rememberSaveable { mutableStateOf("Un jugador") }
+    var mods by rememberSaveable { mutableStateOf(true) }
+    var pack by rememberSaveable { mutableStateOf(state.serverPacks.isNotEmpty()) }
+    var worlds by rememberSaveable { mutableStateOf(false) }
+    val busy = state.singlePlayerBusy
+    AlertDialog(
+        onDismissRequest = { if (busy == null) vm.closeSinglePlayer() },
+        title = { Text("Perfil para un jugador") },
+        text = {
+            Column(Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Crea otro perfil en PojavLauncher, con su propia carpeta, para instalar mods de un jugador sin tocar el del servidor. " +
+                    "Antes se guarda una copia de launcher_profiles.json.", style = MaterialTheme.typography.bodySmall)
+                Text("Cierra PojavLauncher del todo antes (quítalo de recientes), o puede volver a escribir sus perfiles encima.",
+                    style = MaterialTheme.typography.bodySmall, color = Block.Gold)
+                OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Nombre") }, singleLine = true,
+                    enabled = busy == null, modifier = Modifier.fillMaxWidth())
+                CheckRow("Copiar mis mods (sin AutoModpack)", mods, busy == null) { mods = it }
+                if (state.serverPacks.isNotEmpty()) CheckRow("Copiar también los mods del servidor (${state.serverPackFiles.size})", pack, busy == null) { pack = it }
+                CheckRow("Copiar mis mundos", worlds, busy == null) { worlds = it }
+                busy?.let { XpBar(); Text(it, style = MaterialTheme.typography.bodySmall, color = Block.Xp) }
+            }
+        },
+        confirmButton = {
+            if (busy == null) BlockButton(onClick = { vm.createSinglePlayer(name, mods, pack, worlds) }, enabled = name.isNotBlank()) { Text("Crear") }
+        },
+        dismissButton = { if (busy == null) TextButton(onClick = vm::closeSinglePlayer) { Text("Cancelar") } },
+    )
+}
+
+@Composable
+private fun CheckRow(text: String, checked: Boolean, enabled: Boolean, onChange: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth().clickable(enabled = enabled) { onChange(!checked) }, verticalAlignment = Alignment.CenterVertically) {
+        androidx.compose.material3.Checkbox(checked = checked, onCheckedChange = onChange, enabled = enabled)
+        Text(text, style = MaterialTheme.typography.bodyMedium)
+    }
 }
 
 @Composable
@@ -612,6 +663,8 @@ private fun WorldCard(w: WorldInfo, state: UiState, vm: MainViewModel, onRestore
                         Text(
                             when {
                                 d.installed == null && d.mod != null -> "• ${d.modId}: se guardó con ${d.savedWith}, y lo tienes desactivado"
+                                d.installed == null && ServerPacks.serverHas(state.serverPackFiles, d.modId) ->
+                                    "• ${d.modId}: se guardó con ${d.savedWith}; está en los mods del servidor (AutoModpack), no en los tuyos"
                                 d.installed == null -> "• ${d.modId}: se guardó con ${d.savedWith}, y no lo tienes"
                                 else -> "• ${d.modId}: se guardó con ${d.savedWith}, tienes ${d.installed}" + if (d.major) " ⚠" else ""
                             },
@@ -794,23 +847,26 @@ private fun InstalledModCard(
                     Text(mod.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
                         color = Block.Text, modifier = if (onOpen != null) Modifier.clickable(onClick = onOpen) else Modifier)
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                        if (!mod.enabled) Tag("Desactivado", Block.Redstone) else SourceTag(mod.source)
+                        if (mod.fromServer) Tag("Del servidor", Block.Diamond)
+                        else if (!mod.enabled) Tag("Desactivado", Block.Redstone) else SourceTag(mod.source)
                         Text(listOfNotNull(mod.version, formatSize(mod.size)).joinToString(" · ") + if (onVersions != null) " ▾" else "",
                             style = MaterialTheme.typography.bodySmall, color = if (onVersions != null) Block.Diamond else Block.TextDim,
                             maxLines = 1, overflow = TextOverflow.Ellipsis,
-                            modifier = if (onVersions != null && busy == null) Modifier.clickable(onClick = onVersions) else Modifier)
+                            modifier = if (onVersions != null && busy == null && !mod.fromServer) Modifier.clickable(onClick = onVersions) else Modifier)
                     }
                 }
-                Switch(checked = mod.enabled, onCheckedChange = { onToggle() }, enabled = busy == null,
+                Switch(checked = mod.enabled, onCheckedChange = { onToggle() }, enabled = busy == null && !mod.fromServer,
                     colors = SwitchDefaults.colors(checkedTrackColor = Block.Grass, checkedThumbColor = Color.White,
                         uncheckedTrackColor = Block.StoneDark, uncheckedThumbColor = Block.TextDim, uncheckedBorderColor = Color.Black))
-                IconButton(onClick = onDelete, enabled = busy == null) { Icon(Icons.Default.Delete, "Borrar", tint = Block.Redstone) }
+                IconButton(onClick = onDelete, enabled = busy == null && !mod.fromServer) { Icon(Icons.Default.Delete, "Borrar", tint = Block.Redstone) }
             }
             when {
                 busy != null -> Column(Modifier.padding(top = 8.dp, end = 8.dp)) {
                     XpBar()
                     Text(busy, style = MaterialTheme.typography.bodySmall, color = Block.Xp)
                 }
+                mod.fromServer -> Text("Lo maneja el servidor (AutoModpack): la app no lo actualiza ni lo cambia.",
+                    style = MaterialTheme.typography.bodySmall, color = Block.TextDim, modifier = Modifier.padding(top = 6.dp, end = 8.dp))
                 mod.update != null -> Row(Modifier.padding(top = 6.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(if (mod.majorUpdate) "⚠ Salto grande a ${mod.update.versionName}: puede romper addons y mundos" else "★ Nueva: ${mod.update.versionName}",
                         style = MaterialTheme.typography.bodySmall,
@@ -896,6 +952,29 @@ private fun SearchTab(state: UiState, vm: MainViewModel, openUrl: (String) -> Un
             }
         }
     }
+    state.installConfirm?.let { InstallConfirmDialog(it, state, vm) }
+    if (state.singlePlayerOpen) SinglePlayerDialog(state, vm)
+}
+
+@Composable
+private fun InstallConfirmDialog(hit: ModHit, state: UiState, vm: MainViewModel) {
+    val names = state.serverPacks.map { ServerPacks.serverName(it.name) }.ifEmpty { listOf("el servidor") }
+    AlertDialog(
+        onDismissRequest = vm::cancelInstall,
+        title = { Text("¿Instalar ${hit.title} en el perfil del servidor?") },
+        text = {
+            Text("Este perfil es para jugar en ${names.joinToString()}, y el servidor no tiene ${hit.title}. " +
+                "Con un mod que el servidor no tiene, puede no dejarte entrar (o AutoModpack lo quita).\n\n" +
+                "Para jugar solo con ${hit.title}, mejor crea un perfil para un jugador.")
+        },
+        confirmButton = {
+            Column(horizontalAlignment = Alignment.End) {
+                BlockButton(onClick = vm::openSinglePlayer) { Text("Crear perfil para un jugador") }
+                TextButton(onClick = vm::confirmInstall) { Text("Instalar igual aquí") }
+            }
+        },
+        dismissButton = { TextButton(onClick = vm::cancelInstall) { Text("Cancelar") } },
+    )
 }
 
 @Composable

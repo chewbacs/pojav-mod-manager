@@ -32,6 +32,8 @@ import com.pojavmods.manager.data.Snapshots
 import com.pojavmods.manager.data.WorldGuard
 import com.pojavmods.manager.data.WorldRisk
 import com.pojavmods.manager.data.ModFile
+import com.pojavmods.manager.data.ServerPack
+import com.pojavmods.manager.data.ServerPacks
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -92,7 +94,15 @@ data class UiState(
     val restoreBusy: String? = null,
     // Updates waiting for the person to accept a risk (a world saved with another version, a major jump)
     val updateConfirm: UpdateConfirm? = null,
+    // Server (AutoModpack) installations
+    val serverPacks: List<ServerPack> = emptyList(),
+    /** A mod the server doesn't have, waiting for confirmation before going into the server's profile. */
+    val installConfirm: ModHit? = null,
+    val singlePlayerOpen: Boolean = false,
+    val singlePlayerBusy: String? = null,
 ) {
+    val serverPackFiles: List<String> get() = serverPacks.flatMap { it.files }
+
     val presentKeys: Set<String> get() = mods.mapNotNull { it.key }.toSet()
 
     /** Installed mod names, normalized, to recognize the same mod across Modrinth and CurseForge. */
@@ -100,7 +110,7 @@ data class UiState(
 
     fun isInstalled(hit: ModHit): Boolean = hit.key in presentKeys || normalizeName(hit.title) in presentNames
     /** Safe updates, for «Actualizar todo»: major-version jumps are left for the person to decide one by one. */
-    val updatable: List<InstalledMod> get() = mods.filter { it.update != null && !it.majorUpdate }
+    val updatable: List<InstalledMod> get() = mods.filter { it.update != null && !it.majorUpdate && !it.fromServer }
 }
 
 data class UpdateConfirm(
@@ -219,7 +229,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 current = inst, profile = profile,
                 mcVersion = mcOverride ?: profile?.mcVersion ?: "",
                 loader = loaderOverride ?: profile?.loader,
-                mods = emptyList(), results = emptyList(), query = "", scanWarning = null, restorePoints = emptyList(),
+                mods = emptyList(), results = emptyList(), query = "", scanWarning = null, restorePoints = emptyList(), serverPacks = emptyList(),
             )
         }
         scan()
@@ -273,8 +283,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         _state.update { it.copy(scanStatus = msg) }
                     }
                 }
-                val points = withContext(Dispatchers.IO) { runCatching { Snapshots.list(f, inst.path) }.getOrDefault(emptyList()) }
-                _state.update { it.copy(mods = mods, scanWarning = warning, scanning = false, scanStatus = null, restorePoints = points) }
+                val (points, packs) = withContext(Dispatchers.IO) {
+                    runCatching { Snapshots.list(f, inst.path) }.getOrDefault(emptyList()) to
+                        runCatching { ServerPacks.list(f, inst.path) }.getOrDefault(emptyList())
+                }
+                _state.update { it.copy(mods = mods, scanWarning = warning, scanning = false, scanStatus = null,
+                    restorePoints = points, serverPacks = packs) }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -704,7 +718,53 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Installing into a server's profile a mod the server doesn't have can keep you out of the server: ask first. */
     fun install(hit: ModHit) {
+        val s = _state.value
+        val inst = s.current ?: return
+        if (inst.server && !ServerPacks.serverHas(s.serverPackFiles, hit.title, hit.pageUrl.substringAfterLast('/'))) {
+            _state.update { it.copy(installConfirm = hit) }
+            return
+        }
+        doInstall(hit)
+    }
+
+    fun cancelInstall() = _state.update { it.copy(installConfirm = null) }
+
+    fun confirmInstall() {
+        val hit = _state.value.installConfirm ?: return
+        _state.update { it.copy(installConfirm = null) }
+        doInstall(hit)
+    }
+
+    fun openSinglePlayer() = _state.update { it.copy(singlePlayerOpen = true, installConfirm = null) }
+    fun closeSinglePlayer() = _state.update { it.copy(singlePlayerOpen = false) }
+
+    fun createSinglePlayer(name: String, copyMods: Boolean, copyPack: Boolean, copyWorlds: Boolean) {
+        val f = folder ?: return
+        val s = _state.value
+        val inst = s.current ?: return
+        _state.update { it.copy(singlePlayerBusy = "Creando el perfil…") }
+        viewModelScope.launch {
+            try {
+                val path = withContext(Dispatchers.IO) {
+                    f.createSinglePlayer(inst, s.profile ?: inst.mainProfile, name, copyMods, copyPack, copyWorlds) { msg ->
+                        _state.update { it.copy(singlePlayerBusy = msg) }
+                    }
+                }
+                _state.update { it.copy(singlePlayerOpen = false,
+                    message = "Listo: perfil «${name.trim().ifBlank { "Un jugador" }}» (carpeta ${path.last()}). " +
+                        "Ábrelo en PojavLauncher eligiéndolo en la lista de perfiles; el del servidor queda igual.") }
+                refreshInstallations()
+            } catch (e: Exception) {
+                _state.update { it.copy(message = "No se pudo crear el perfil: ${friendly(e)}") }
+            } finally {
+                _state.update { it.copy(singlePlayerBusy = null) }
+            }
+        }
+    }
+
+    private fun doInstall(hit: ModHit) {
         val s = _state.value
         val f = folder ?: return
         val inst = s.current ?: return

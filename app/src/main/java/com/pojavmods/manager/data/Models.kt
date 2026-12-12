@@ -42,6 +42,8 @@ data class ProfileInfo(
     val versionId: String,
     val mcVersion: String?,
     val loader: Loader?,
+    /** Its key in launcher_profiles.json. */
+    val key: String = "",
 ) {
     val summary: String
         get() = listOfNotNull(loader?.label ?: "Vanilla", mcVersion).joinToString(" ")
@@ -57,6 +59,8 @@ data class Installation(
     val path: List<String>,
     val profiles: List<ProfileInfo>,
     val modCount: Int,
+    /** Plays on a server through AutoModpack (its jar or its folder is there). */
+    val server: Boolean = false,
 ) {
     val key: String get() = path.joinToString("/")
     val mainProfile: ProfileInfo? get() = profiles.firstOrNull { it.loader != null } ?: profiles.firstOrNull()
@@ -79,6 +83,8 @@ data class InstalledMod(
     val requires: List<String> = emptyList(),
     /** The offered update changes the major version: can break addons and worlds. */
     val majorUpdate: Boolean = false,
+    /** AutoModpack, or a mod the server's pack brought: the app leaves it alone. */
+    val fromServer: Boolean = false,
 ) {
     val key: String? get() = if (source != null && projectId != null) "${source.name}:$projectId" else null
 }

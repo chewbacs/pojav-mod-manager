@@ -75,6 +75,8 @@ class ModScanner(
             warning = (warning?.let { "$it. " } ?: "") + "No se pudo consultar CurseForge: ${e.message}"
         }
 
+        val packFiles = runCatching { ServerPacks.list(folder, inst.path).flatMap { it.files } }.getOrDefault(emptyList())
+        mods = ServerPacks.mark(mods, packFiles)
         mods = mods.map { m -> m.update?.let { u -> m.copy(majorUpdate = Versions.isMajorJump(m.version, u.versionName, mc)) } ?: m }
         if (!canUpdate && warning == null) {
             warning = "Indica versión de Minecraft y loader para buscar actualizaciones."

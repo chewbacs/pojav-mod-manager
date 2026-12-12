@@ -29,7 +29,9 @@ class Repair(private val folder: GameFolder, private val prefs: Prefs, private v
         val problems = mutableListOf<Problem>()
         val off = mutableSetOf<String>()
         fun disable(m: InstalledMod, title: String, detail: String) {
-            if (off.add(m.fileName)) problems += Problem(title, detail, Fix.Disable(m.fileName, m.name))
+            if (!off.add(m.fileName)) return
+            problems += if (m.fromServer) Problem(title, "$detail Es del servidor (AutoModpack): no lo toco; avísale a quien administra el servidor.", null)
+            else Problem(title, detail, Fix.Disable(m.fileName, m.name))
         }
         val enabled = mods.filter { it.enabled }
 

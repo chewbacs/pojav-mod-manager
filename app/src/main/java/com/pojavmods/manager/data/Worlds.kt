@@ -147,7 +147,7 @@ object Worlds {
         folder.copy(old, fresh)
     }
 
-    private fun copyTree(folder: GameFolder, src: DocumentFile, dest: DocumentFile, progress: (String) -> Unit) {
+    fun copyTree(folder: GameFolder, src: DocumentFile, dest: DocumentFile, progress: (String) -> Unit) {
         var n = 0
         fun rec(s: DocumentFile, d: DocumentFile) {
             for (f in s.listFiles()) {
