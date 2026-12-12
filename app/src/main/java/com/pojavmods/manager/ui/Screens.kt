@@ -46,6 +46,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Extension
@@ -408,6 +409,18 @@ private fun ModsTab(state: UiState, vm: MainViewModel, openUrl: (String) -> Unit
                 }
             }
         }
+        state.restoreBusy?.let { b -> XpBar(); Text(b, style = MaterialTheme.typography.bodySmall, color = Block.Xp) }
+        state.restorePoints.firstOrNull()?.let { p ->
+            if (state.restoreBusy == null) Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Último cambio: ${p.label} · ${ago(p.created)}", style = MaterialTheme.typography.bodySmall, color = Block.TextDim,
+                    modifier = Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                TextButton(onClick = vm::previewRestore, enabled = state.busy.isEmpty() && !state.scanning) {
+                    Icon(Icons.AutoMirrored.Filled.Undo, null, Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Volver a como estaba")
+                }
+            }
+        }
         if (state.updatable.isNotEmpty()) {
             BlockCard(Modifier.fillMaxWidth(), face = Block.DirtDark) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -486,6 +499,30 @@ private fun ModsTab(state: UiState, vm: MainViewModel, openUrl: (String) -> Unit
             },
             confirmButton = { BlockButton(onClick = { vm.update(mod); confirmMajor = null }, style = BlockStyle.Redstone) { Text("Actualizar igual") } },
             dismissButton = { TextButton(onClick = { confirmMajor = null }) { Text("Cancelar") } },
+        )
+    }
+    state.restorePreview?.let { (point, plan) ->
+        AlertDialog(
+            onDismissRequest = vm::closeRestore,
+            title = { Text("¿Volver a como estaba?") },
+            text = {
+                Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Deja los mods como estaban antes de «${point.label}» (${ago(point.created)}).")
+                    if (plan.isEmpty) Text("No hay diferencias con ese momento: solo se descarta el punto.", color = Block.TextDim)
+                    plan.copyBack.forEach { Text("• Recupera $it", style = MaterialTheme.typography.bodySmall, color = Block.Xp) }
+                    plan.rename.forEach { (_, to) ->
+                        Text("• ${if (to.endsWith(".disabled")) "Desactiva" else "Activa"} ${to.removeSuffix(".disabled")}",
+                            style = MaterialTheme.typography.bodySmall, color = Block.Text)
+                    }
+                    plan.delete.forEach { Text("• Quita $it", style = MaterialTheme.typography.bodySmall, color = Block.Redstone) }
+                    plan.lost.forEach { Text("• No hay copia de $it", style = MaterialTheme.typography.bodySmall, color = Block.Gold) }
+                    val more = state.restorePoints.size - 1
+                    if (more > 0) Text("Después puedes seguir volviendo atrás ($more punto${if (more != 1) "s" else ""} más).",
+                        style = MaterialTheme.typography.bodySmall, color = Block.TextDim)
+                }
+            },
+            confirmButton = { BlockButton(onClick = vm::restoreLast) { Text("Volver") } },
+            dismissButton = { TextButton(onClick = vm::closeRestore) { Text("Cancelar") } },
         )
     }
     state.versionsFor?.let { mod -> VersionsDialog(mod, state, vm) }
@@ -914,6 +951,16 @@ private fun SettingsDialog(
         confirmButton = { BlockButton(onClick = { onSaveKey(key); onDismiss() }) { Text("Guardar") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cerrar") } },
     )
+}
+
+private fun ago(t: Long): String {
+    val min = (System.currentTimeMillis() - t) / 60_000
+    return when {
+        min < 1 -> "recién"
+        min < 60 -> "hace $min min"
+        min < 1440 -> "hace ${min / 60} h"
+        else -> "hace ${min / 1440} días"
+    }
 }
 
 private fun formatCount(n: Long): String = when {

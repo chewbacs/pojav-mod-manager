@@ -45,6 +45,9 @@ class Prefs(context: Context) {
         return o.keys().asSequence().associateWith { o.getString(it) }
     }
 
+    fun setManifest(path: List<String>, m: Map<String, String>) =
+        sp.edit().putString(manifestKey(path), JSONObject(m as Map<*, *>).toString()).apply()
+
     fun recordInstall(path: List<String>, fileName: String, sourceKey: String) = edit(path) { it[fileName] = sourceKey }
     fun forget(path: List<String>, fileName: String) = edit(path) { it.remove(fileName) }
 

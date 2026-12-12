@@ -96,6 +96,13 @@ class GameFolder(private val context: Context, val treeUri: Uri) {
     fun readBytes(file: DocumentFile): ByteArray =
         context.contentResolver.openInputStream(file.uri)!!.use { it.readBytes() }
 
+    fun openInput(file: DocumentFile): java.io.InputStream =
+        context.contentResolver.openInputStream(file.uri) ?: error("No se pudo abrir ${file.name}")
+
+    fun write(file: DocumentFile, write: (java.io.OutputStream) -> Unit) {
+        context.contentResolver.openOutputStream(file.uri, "w")!!.use(write)
+    }
+
     fun copy(from: DocumentFile, to: DocumentFile) {
         context.contentResolver.openInputStream(from.uri)!!.use { input ->
             context.contentResolver.openOutputStream(to.uri, "w")!!.use { input.copyTo(it) }

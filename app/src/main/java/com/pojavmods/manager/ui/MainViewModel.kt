@@ -26,6 +26,9 @@ import com.pojavmods.manager.data.WorldInfo
 import com.pojavmods.manager.data.Worlds
 import com.pojavmods.manager.data.LogReport
 import com.pojavmods.manager.data.Source
+import com.pojavmods.manager.data.RestorePlan
+import com.pojavmods.manager.data.RestorePoint
+import com.pojavmods.manager.data.Snapshots
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -80,6 +83,10 @@ data class UiState(
     // Worlds
     val worlds: List<WorldInfo>? = null,
     val worldBusy: String? = null,
+    // Restore points ("Volver a como estaba")
+    val restorePoints: List<RestorePoint> = emptyList(),
+    val restorePreview: Pair<RestorePoint, RestorePlan>? = null,
+    val restoreBusy: String? = null,
 ) {
     val presentKeys: Set<String> get() = mods.mapNotNull { it.key }.toSet()
 
@@ -197,7 +204,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 current = inst, profile = profile,
                 mcVersion = mcOverride ?: profile?.mcVersion ?: "",
                 loader = loaderOverride ?: profile?.loader,
-                mods = emptyList(), results = emptyList(), query = "", scanWarning = null,
+                mods = emptyList(), results = emptyList(), query = "", scanWarning = null, restorePoints = emptyList(),
             )
         }
         scan()
@@ -251,7 +258,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         _state.update { it.copy(scanStatus = msg) }
                     }
                 }
-                _state.update { it.copy(mods = mods, scanWarning = warning, scanning = false, scanStatus = null) }
+                val points = withContext(Dispatchers.IO) { runCatching { Snapshots.list(f, inst.path) }.getOrDefault(emptyList()) }
+                _state.update { it.copy(mods = mods, scanWarning = warning, scanning = false, scanStatus = null, restorePoints = points) }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -386,6 +394,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         _state.update { it.copy(repairStatus = "Reparando…", repairErrors = emptyList()) }
         viewModelScope.launch {
             val (ok, failed) = withContext(Dispatchers.IO) {
+                try {
+                    checkpoint(f, inst.path, "Reparar")
+                } catch (e: Exception) {
+                    return@withContext 0 to listOf("No se pudo guardar el punto para volver atrás: ${friendly(e)}")
+                }
                 Repair(f, prefs, cfApi()).apply(problems, inst.path, s.mcVersion.ifBlank { null }, s.loader, s.presentKeys) { msg ->
                     _state.update { it.copy(repairStatus = msg) }
                 }
@@ -408,8 +421,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         (listOf(mod) + dependentsOf(mod)).forEach { if (it.enabled) toggleMod(it) }
     }
 
-    fun update(mod: InstalledMod) = mod.update?.let { runUpdates(listOf(mod to it)) }
-    fun updateAll() = runUpdates(_state.value.updatable.map { it to it.update!! })
+    fun update(mod: InstalledMod) = mod.update?.let { runUpdates(listOf(mod to it), "Actualizar ${mod.name}") }
+    fun updateAll() = _state.value.updatable.let { l -> runUpdates(l.map { it to it.update!! }, "Actualizar todo (${l.size} mods)") }
 
     fun openVersions(mod: InstalledMod) {
         val source = mod.source
@@ -443,10 +456,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun chooseVersion(file: com.pojavmods.manager.data.ModFile) {
         val mod = _state.value.versionsFor ?: return
         closeVersions()
-        runUpdates(listOf(mod to file))
+        runUpdates(listOf(mod to file), "Cambiar ${mod.name} a ${file.versionName}")
     }
 
-    private fun runUpdates(pairs: List<Pair<InstalledMod, com.pojavmods.manager.data.ModFile>>) {
+    private fun runUpdates(pairs: List<Pair<InstalledMod, com.pojavmods.manager.data.ModFile>>, label: String) {
         val mods = pairs.map { it.first }
         val f = folder ?: return
         val s = _state.value
@@ -458,6 +471,17 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             var manualUrl: String? = null
             var deps = 0
             var ok = 0
+            try {
+                withContext(Dispatchers.IO) {
+                    checkpoint(f, inst.path, label, mods.map { it.fileName }) { msg ->
+                        _state.update { it.copy(busy = it.busy + mods.associate { m -> m.fileName to msg }) }
+                    }
+                }
+            } catch (e: Exception) {
+                _state.update { it.copy(busy = it.busy - mods.map { m -> m.fileName }.toSet(),
+                    message = "No actualicé nada: no se pudo guardar el punto para volver atrás (${friendly(e)})") }
+                return@launch
+            }
             for ((mod, file) in pairs) {
                 try {
                     val r = withContext(Dispatchers.IO) {
@@ -491,12 +515,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun deleteMod(mod: InstalledMod) = modifyMod(mod) { path ->
+        checkpoint(folder!!, path, "Borrar ${mod.name}", listOf(mod.fileName))
         val doc = folder!!.findMod(path, mod.fileName) ?: error("${mod.fileName} ya no está")
         if (!doc.delete()) error("No se pudo borrar ${mod.fileName}")
         prefs.forget(path, mod.fileName)
     }
 
     fun toggleMod(mod: InstalledMod) = modifyMod(mod) { path ->
+        checkpoint(folder!!, path, "${if (mod.enabled) "Desactivar" else "Activar"} ${mod.name}", kind = "toggle")
         val newName = Repair.setEnabled(folder!!, prefs, path, mod.fileName, !mod.enabled)
         _state.update { s ->
             s.copy(mods = s.mods.map { if (it.fileName == mod.fileName) it.copy(fileName = newName, enabled = !mod.enabled) else it })
@@ -508,11 +534,68 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             try {
                 withContext(Dispatchers.IO) { op(inst.path) }
+                refreshRestorePoints()
                 if (_state.value.mods.any { it.fileName == mod.fileName }) {
                     _state.update { s -> s.copy(mods = s.mods.filterNot { it.fileName == mod.fileName }) }
                 }
             } catch (e: Exception) {
                 _state.update { it.copy(message = friendly(e)) }
+            }
+        }
+    }
+
+    // ---- Restore points ---------------------------------------------------------------------
+
+    /** Saves a restore point before changing mods/; throws if it can't, so the change is not made. */
+    private fun checkpoint(f: GameFolder, path: List<String>, label: String, willRemove: Collection<String> = emptyList(),
+                           kind: String = "change", progress: (String) -> Unit = {}) {
+        Snapshots.create(f, prefs, path, label, willRemove, kind, progress)
+    }
+
+    private fun refreshRestorePoints() {
+        val f = folder ?: return
+        val inst = _state.value.current ?: return
+        viewModelScope.launch {
+            val points = withContext(Dispatchers.IO) { runCatching { Snapshots.list(f, inst.path) }.getOrDefault(emptyList()) }
+            if (_state.value.current?.path == inst.path) _state.update { it.copy(restorePoints = points) }
+        }
+    }
+
+    /** Shows what «Volver a como estaba» will do with the newest point. */
+    fun previewRestore() {
+        val f = folder ?: return
+        val inst = _state.value.current ?: return
+        val point = _state.value.restorePoints.firstOrNull() ?: return
+        viewModelScope.launch {
+            try {
+                val plan = withContext(Dispatchers.IO) { Snapshots.plan(f, inst.path, point) }
+                _state.update { it.copy(restorePreview = point to plan) }
+            } catch (e: Exception) {
+                _state.update { it.copy(message = "No se pudo leer el punto de restauración: ${friendly(e)}") }
+            }
+        }
+    }
+
+    fun closeRestore() = _state.update { it.copy(restorePreview = null) }
+
+    fun restoreLast() {
+        val f = folder ?: return
+        val inst = _state.value.current ?: return
+        val (point, _) = _state.value.restorePreview ?: return
+        _state.update { it.copy(restorePreview = null, restoreBusy = "Volviendo atrás…") }
+        viewModelScope.launch {
+            try {
+                val plan = withContext(Dispatchers.IO) {
+                    Snapshots.restore(f, prefs, inst.path, point) { msg -> _state.update { it.copy(restoreBusy = msg) } }
+                }
+                val n = plan.rename.size + plan.copyBack.size + plan.delete.size
+                _state.update { it.copy(message = "Listo: mods como antes de «${point.label}» ($n cambio${if (n != 1) "s" else ""})" +
+                    if (plan.lost.isNotEmpty()) ". No pude recuperar: ${plan.lost.joinToString()}" else "") }
+            } catch (e: Exception) {
+                _state.update { it.copy(message = "No se pudo volver atrás: ${friendly(e)}") }
+            } finally {
+                _state.update { it.copy(restoreBusy = null) }
+                scan()
             }
         }
     }
@@ -589,6 +672,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             try {
                 val result = withContext(Dispatchers.IO) {
+                    checkpoint(f, inst.path, "Instalar ${hit.title}")
                     Installer(f, prefs, cfApi()).install(
                         hit.source, hit.id, hit.title, inst.path, s.mcVersion.ifBlank { null }, s.loader, s.presentKeys,
                     ) { msg -> _state.update { it.copy(busy = it.busy + (hit.key to msg)) } }
