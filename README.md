@@ -20,6 +20,20 @@ identifica por SHA-1 en Modrinth (`/version_files`) o por fingerprint (MurmurHas
 en CurseForge, y las actualizaciones salen de `/version_files/update` (Modrinth) o del archivo más
 nuevo compatible (CurseForge). Lo no identificado se nombra con `fabric.mod.json` / `mods.toml`.
 
+## Volver atrás, mundos y servidor
+- **Volver a como estaba:** antes de instalar, actualizar, reparar, borrar o activar/desactivar se
+  guarda un punto en `<gameDir>/.pojavmods-backups/<fecha>/` (`punto.json` con la lista de jars +
+  copia solo de los jars que se reemplazan o borran). Se guardan los últimos 5; volver consume el punto.
+- **Mundos:** antes de cambiar la versión de un mod se cruza con la lista de mods que Forge guarda en
+  cada `level.dat`; si un mundo se guardó con otra versión mayor o con una más nueva, se avisa
+  nombrando el mundo y no se sigue sin confirmar.
+- **Servidor (AutoModpack):** AutoModpack y los jars de `automodpack/modpacks/*/mods/` quedan como
+  «Del servidor» (fuera de Actualizar todo). Se puede crear un perfil para un jugador (copia del
+  perfil en `launcher_profiles.json`, respaldado antes, con `gameDir` en `custom_instances/`), y se
+  avisa antes de instalar en el perfil del servidor un mod que el servidor no tiene.
+- **Dependencias aprendidas:** cuando el log muestra que a un mod le falta otro que no declara
+  (`NoClassDefFoundError`), se recuerda y se instala junto con ese mod la próxima vez.
+
 ## CurseForge
 Necesita una API key propia (console.curseforge.com), que se ingresa en Ajustes y queda solo en
 el teléfono. Los mods cuyo autor bloquea la distribución por terceros (`downloadUrl` nulo) se
