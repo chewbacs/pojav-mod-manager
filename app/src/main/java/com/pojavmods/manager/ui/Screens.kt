@@ -312,7 +312,7 @@ private fun InstallationCard(inst: Installation, onClick: () -> Unit) {
 private fun InstallationScreen(state: UiState, vm: MainViewModel, openUrl: (String) -> Unit) {
     var tab by rememberSaveable { mutableIntStateOf(0) }
     Column(Modifier.fillMaxSize()) {
-        FiltersBar(state, vm)
+        if (tab != 2 || state.newWorld == null) FiltersBar(state, vm)
         TabRow(selectedTabIndex = tab, containerColor = Block.StoneDark, contentColor = Block.Text,
             indicator = { pos -> TabRowDefaults.SecondaryIndicator(Modifier.tabIndicatorOffset(pos[tab]), height = 4.dp, color = Block.Xp) }) {
             Tab(selected = tab == 0, onClick = { tab = 0 }, text = {
@@ -638,14 +638,23 @@ private fun UpdateConfirmDialog(c: UpdateConfirm, vm: MainViewModel) {
 
 @Composable
 private fun WorldsTab(state: UiState, vm: MainViewModel) {
+    if (state.newWorld != null) { CreateWorldScreen(state, vm); return }
     var confirmOld by remember { mutableStateOf<WorldInfo?>(null) }
     LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         state.worldBusy?.let { b -> item { XpBar(); Text(b, style = MaterialTheme.typography.bodySmall, color = Block.Xp) } }
         val worlds = state.worlds
-        when {
-            worlds == null -> item { XpBar() }
-            worlds.isEmpty() -> item { Text("Esta instalación no tiene mundos guardados.", color = Block.TextDim) }
+        item {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(when {
+                    worlds == null -> "Leyendo mundos…"
+                    worlds.none { !it.isBackup } -> "Sin mundos guardados"
+                    else -> worlds.count { !it.isBackup }.let { n -> if (n == 1) "1 mundo" else "$n mundos" }
+                }, style = MaterialTheme.typography.bodyMedium, color = Block.TextDim, modifier = Modifier.weight(1f))
+                BlockButton(onClick = vm::openCreateWorld, enabled = state.worldBusy == null,
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)) { ButtonLabel("+ Crear mundo") }
+            }
         }
+        if (worlds == null) item { XpBar() }
         val saves = worlds.orEmpty().filter { !it.isBackup }
         val backups = worlds.orEmpty().filter { it.isBackup }
         items(saves, key = { "w:" + it.dirName }) { w -> WorldCard(w, state, vm, onRestoreOld = { confirmOld = w }) }
@@ -689,7 +698,7 @@ private fun WorldCard(w: WorldInfo, state: UiState, vm: MainViewModel, onRestore
             if (!w.levelOk) Text(
                 if (w.oldOk) "⚠ Su level.dat está dañado, pero hay una copia anterior que sí se lee." else "⚠ Su level.dat está dañado y no hay copia anterior legible.",
                 color = Block.Redstone, style = MaterialTheme.typography.bodySmall)
-            if (w.mods.isEmpty()) Text("Este mundo no dice con qué mods se guardó (normal en Fabric).", style = MaterialTheme.typography.bodySmall, color = Block.TextDim)
+            if (w.mods.isEmpty()) Text("Este mundo no dice con qué mods se guardó (normal en Fabric o si aún no se abre).", style = MaterialTheme.typography.bodySmall, color = Block.TextDim)
             else if (diffs.isEmpty()) Text("✔ Tus mods coinciden con los que usó este mundo.", style = MaterialTheme.typography.bodySmall, color = Block.Xp)
             else {
                 Text("Se guardó con mods distintos a los que tienes ahora:", style = MaterialTheme.typography.bodySmall, color = Block.Gold)

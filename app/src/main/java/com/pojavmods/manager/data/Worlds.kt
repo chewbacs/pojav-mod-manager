@@ -18,6 +18,8 @@ data class WorldInfo(
     val hasOld: Boolean,
     val oldOk: Boolean,
     val isBackup: Boolean,
+    /** Minecraft version that last saved it («1.20.1»), from Data.Version.Name. */
+    val version: String? = null,
 )
 
 /** One difference between the mods a world was saved with and the installed ones. */
@@ -79,6 +81,7 @@ object Worlds {
             hasOld = oldDoc != null,
             oldOk = old != null,
             isBackup = backup,
+            version = (data?.get("Version") as? Map<*, *>)?.get("Name") as? String,
         )
     }
 
@@ -133,6 +136,39 @@ object Worlds {
         val target = saves.createDirectory(name) ?: error("No se pudo crear el mundo")
         copyTree(folder, src, target, progress)
         return name
+    }
+
+    /**
+     * The world whose level.dat a new world is based on: the most recently played one saved with the installation's
+     * Minecraft version (any readable one when the version is unknown); null → the level.dat that ships with the app.
+     */
+    fun baseFor(worlds: List<WorldInfo>, mc: String?): WorldInfo? =
+        worlds.filter { !it.isBackup && it.levelOk && it.version != null && (mc.isNullOrBlank() || it.version == mc) }
+            .maxByOrNull { it.lastPlayed }
+
+    /**
+     * Creates saves/<name>/level.dat for a new flat world, never over an existing world. Returns the folder name and
+     * whether [base] could be used (when its level.dat does not work as a base, the embedded one is used).
+     */
+    fun create(folder: GameFolder, inst: Installation, w: NewWorld, base: WorldInfo?): Pair<String, Boolean> {
+        val saves = folder.resolve(inst.path + "saves", true) ?: error("No se pudo abrir saves/")
+        val baseBytes = base?.let { b ->
+            saves.findFile(b.dirName)?.findFile("level.dat")?.let { folder.readBytes(it) }
+        }
+        val fromBase = baseBytes?.let { runCatching { WorldMaker.build(it, w) }.getOrNull() }
+        val bytes = fromBase ?: WorldMaker.build(null, w)
+        val name = WorldMaker.uniqueDirName(w.name, saves.listFiles().mapNotNull { it.name })
+        val dir = saves.createDirectory(name) ?: error("No se pudo crear la carpeta del mundo")
+        try {
+            val file = dir.createFile("application/octet-stream", "level.dat") ?: error("No se pudo crear level.dat")
+            folder.write(file) { it.write(bytes) }
+            // Read it back: a world that does not open is worse than none.
+            NbtIO.read(folder.readBytes(file))
+        } catch (e: Exception) {
+            dir.delete()
+            throw e
+        }
+        return (dir.name ?: name) to (fromBase != null)
     }
 
     /** Puts level.dat_old in place of a damaged level.dat; the damaged one is kept as level.dat_dañado. */

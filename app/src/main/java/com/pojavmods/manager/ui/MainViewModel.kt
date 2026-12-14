@@ -23,6 +23,9 @@ import com.pojavmods.manager.data.Problem
 import com.pojavmods.manager.data.Repair
 import com.pojavmods.manager.data.GameLogs
 import com.pojavmods.manager.data.WorldInfo
+import com.pojavmods.manager.data.NewWorld
+import com.pojavmods.manager.data.WorldTemplate
+import com.pojavmods.manager.data.WorldMaker
 import com.pojavmods.manager.data.Worlds
 import com.pojavmods.manager.data.LogReport
 import com.pojavmods.manager.data.Source
@@ -92,6 +95,8 @@ data class UiState(
     // Worlds
     val worlds: List<WorldInfo>? = null,
     val worldBusy: String? = null,
+    /** The «Crear mundo» form while it is open. */
+    val newWorld: NewWorld? = null,
     // Restore points ("Volver a como estaba")
     val restorePoints: List<RestorePoint> = emptyList(),
     val restorePreview: Pair<RestorePoint, RestorePlan>? = null,
@@ -254,7 +259,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun closeInstallation() {
         scanJob?.cancel()
         searchJob?.cancel()
-        _state.update { it.copy(current = null, mods = emptyList(), results = emptyList(), scanning = false) }
+        _state.update { it.copy(current = null, mods = emptyList(), results = emptyList(), scanning = false, newWorld = null) }
         refreshInstallations()
     }
 
@@ -364,6 +369,29 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun restoreBackup(w: WorldInfo) = worldOp("Restaurando ${w.dirName}…") { f, inst ->
         val name = Worlds.restoreBackup(f, inst, w) { p -> _state.update { it.copy(worldBusy = "Restaurando: $p") } }
         "Restaurado como «$name» en tu lista de mundos"
+    }
+
+    fun openCreateWorld() = _state.update { it.copy(newWorld = NewWorld("Mundo plano", WorldTemplate.CLASSIC)) }
+    fun closeCreateWorld() = _state.update { it.copy(newWorld = null) }
+    fun editNewWorld(change: (NewWorld) -> NewWorld) = _state.update { s -> s.copy(newWorld = s.newWorld?.let(change)) }
+
+    /** Template change: takes its layers, biome and decorations, keeps the rest of what the person chose. */
+    fun pickTemplate(t: WorldTemplate) = editNewWorld { w ->
+        val oldDefault = w.template.label
+        w.copy(template = t, layers = if (t == WorldTemplate.CUSTOM) w.layers else t.layers, biome = t.biome, features = t.features,
+            name = if (w.name.isBlank() || w.name == oldDefault || w.name == "Mundo plano") t.label else w.name)
+    }
+
+    fun createWorld() {
+        val raw = _state.value.newWorld ?: return
+        val w = raw.copy(name = raw.name.trim(), layers = raw.layers.map { it.copy(block = WorldMaker.blockId(it.block)) })
+        val base = Worlds.baseFor(_state.value.worlds.orEmpty(), _state.value.mcVersion.ifBlank { null })
+        worldOp("Creando ${w.name}…") { f, inst ->
+            val (dir, usedBase) = Worlds.create(f, inst, w, base)
+            _state.update { it.copy(newWorld = null) }
+            "Listo: «${w.name}» (carpeta $dir" + (if (base != null && !usedBase) ", con la base ${WorldMaker.TEMPLATE_VERSION} de la app" else "") +
+                "). En Minecraft aparece en Un jugador."
+        }
     }
 
     fun restoreOldLevel(w: WorldInfo) = worldOp("Recuperando ${w.levelName}…") { f, inst ->

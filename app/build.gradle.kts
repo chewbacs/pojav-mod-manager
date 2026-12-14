@@ -19,8 +19,8 @@ android {
         applicationId = "com.pojavmods.manager"
         minSdk = 26
         targetSdk = 36
-        versionCode = 12
-        versionName = "0.4.1"
+        versionCode = 13
+        versionName = "0.5.0"
         // GitHub "owner/repo" whose latest release the app checks for updates.
         buildConfigField("String", "UPDATE_REPO", "\"${project.findProperty("updateRepo") ?: ""}\"")
     }
@@ -71,4 +71,10 @@ dependencies {
     implementation("androidx.work:work-runtime-ktx:2.11.2")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")
+}
+
+tasks.withType<Test>().configureEach {
+    // ./gradlew testDebugUnitTest -Pworldmaker.out=<dir> writes sample worlds to open with a real server
+    systemProperty("worldmaker.out", (project.findProperty("worldmaker.out") as String?).orEmpty())
+    systemProperty("worldmaker.base", (project.findProperty("worldmaker.base") as String?).orEmpty())
 }

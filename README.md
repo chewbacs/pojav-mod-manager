@@ -27,6 +27,14 @@ nuevo compatible (CurseForge). Lo no identificado se nombra con `fabric.mod.json
 - **Mundos:** antes de cambiar la versión de un mod se cruza con la lista de mods que Forge guarda en
   cada `level.dat`; si un mundo se guardó con otra versión mayor o con una más nueva, se avisa
   nombrando el mundo y no se sigue sin confirmar.
+- **Crear mundo plano:** en la pestaña Mundos, «+ Crear mundo» escribe `saves/<nombre>/level.dat`
+  (sin pisar uno existente: agrega « (2)») con un generador `minecraft:flat` y plantillas (plano
+  clásico, sueño redstone, solo piedra, desierto, océano, vacío, personalizado con capas). Sirve
+  cuando el «Superplano» del juego no sale plano por mods de terreno. La base es el `level.dat` del
+  mundo más reciente de esa misma versión (hereda la versión y los datapacks de los mods; se quitan
+  el jugador, `fml` y el combate del End) o, si no hay, uno 1.20.1 hecho con el servidor vanilla
+  (`app/src/main/resources/worldgen/`). Las plantillas se validaron abriendo cada mundo con el
+  servidor 1.20.1: `./gradlew testDebugUnitTest -Pworldmaker.out=<dir>` deja los `level.dat`.
 - **Servidor (AutoModpack):** AutoModpack y los jars de `automodpack/modpacks/*/mods/` quedan como
   «Del servidor» (fuera de Actualizar todo). Se puede crear un perfil para un jugador (copia del
   perfil en `launcher_profiles.json`, respaldado antes, con `gameDir` en `custom_instances/`); la
