@@ -1,0 +1,2 @@
+7 5
+ff202020 ffe2e2e2 ffa6a6a6 ff666666 ff8d8d8d ffe7e7e7 fff4f4f4 ff7e7e7e ff848484 ff676767 ffe5e5e5 ff464646 ffd5d5d5 ff3e3e3e ffc8c8c8 ffe2e2e2 ffa1a1a1 ff252525 ff7b7b7b ffdbdbdb ff252525 ff6c6c6c ff9b9b9b ff3e3e3e ff4f4f4f ffbbbbbb ff494949 ff818181 ff464646 ffefefef ff707070 ff303030 ffcbcbcb fff9f9f9 ff535353

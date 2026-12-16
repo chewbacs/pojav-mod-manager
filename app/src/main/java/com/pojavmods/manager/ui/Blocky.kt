@@ -166,6 +166,8 @@ fun Tag(text: String, color: Color, modifier: Modifier = Modifier) {
         text.uppercase(),
         style = MaterialTheme.typography.labelSmall.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Bold),
         color = Color.Black,
+        maxLines = 1,
+        softWrap = false,
         modifier = modifier
             .border(1.dp, Color.Black, RectangleShape)
             .background(color)

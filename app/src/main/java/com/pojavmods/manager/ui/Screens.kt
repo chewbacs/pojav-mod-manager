@@ -429,6 +429,7 @@ private fun ModsTab(state: UiState, vm: MainViewModel, openUrl: (String) -> Unit
                 }
             }
         }
+        if (state.current != null) LiteModeCard(state, vm)
         if (state.updatable.isNotEmpty()) {
             BlockCard(Modifier.fillMaxWidth(), face = Block.DirtDark) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -498,6 +499,7 @@ private fun ModsTab(state: UiState, vm: MainViewModel, openUrl: (String) -> Unit
     }
     state.updateConfirm?.let { c -> UpdateConfirmDialog(c, vm) }
     if (state.singlePlayerOpen) SinglePlayerDialog(state, vm)
+    if (state.liteModsOpen) LiteModsDialog(state, vm)
     state.restorePreview?.let { (point, plan) ->
         AlertDialog(
             onDismissRequest = vm::closeRestore,

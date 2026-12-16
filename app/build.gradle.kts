@@ -19,8 +19,8 @@ android {
         applicationId = "com.pojavmods.manager"
         minSdk = 26
         targetSdk = 36
-        versionCode = 13
-        versionName = "0.5.0"
+        versionCode = 14
+        versionName = "0.6.0"
         // GitHub "owner/repo" whose latest release the app checks for updates.
         buildConfigField("String", "UPDATE_REPO", "\"${project.findProperty("updateRepo") ?: ""}\"")
     }
@@ -77,4 +77,7 @@ tasks.withType<Test>().configureEach {
     // ./gradlew testDebugUnitTest -Pworldmaker.out=<dir> writes sample worlds to open with a real server
     systemProperty("worldmaker.out", (project.findProperty("worldmaker.out") as String?).orEmpty())
     systemProperty("worldmaker.base", (project.findProperty("worldmaker.base") as String?).orEmpty())
+    // ./gradlew testDebugUnitTest -Pliviano.jars=<dir with jars> -Pliviano.out=<zip> builds the light pack from real jars
+    systemProperty("liviano.jars", (project.findProperty("liviano.jars") as String?).orEmpty())
+    systemProperty("liviano.out", (project.findProperty("liviano.out") as String?).orEmpty())
 }

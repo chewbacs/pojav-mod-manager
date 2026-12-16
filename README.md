@@ -44,6 +44,32 @@ nuevo compatible (CurseForge). Lo no identificado se nombra con `fabric.mod.json
 - **Dependencias aprendidas:** cuando el log muestra que a un mod le falta otro que no declara
   (`NoClassDefFoundError`), se recuerda y se instala junto con ese mod la próxima vez.
 
+## Modo liviano (teléfonos lentos)
+En la pestaña Mods de cada instalación, una fila «⚡ Modo liviano» con un interruptor general
+(texturas + ajustes; al apagar, apaga también los mods) y, al abrirla, uno por parte. Antes de cada
+cambio se guarda el punto de restauración de siempre. Estado en `<gameDir>/.pojavmods-liviano.json`.
+- **Texturas livianas:** genera en el teléfono `resourcepacks/pojavmods-liviano.zip` (pack_format
+  15) con las texturas de `block/`, `item/`, `entity/`, `particle/`, `painting/` y `models/armor/`
+  a la mitad (16×16 → 8×8), sacadas del `versions/<mc>/<mc>.jar` de `.minecraft` y de los jars de
+  `mods/` (y de la carpeta de AutoModpack); los mods ganan sobre vanilla. No se tocan GUI, fuentes,
+  colormaps, paletas ni cielo. Las animadas llevan su `.mcmeta` (con `width`/`height` a la mitad;
+  si quedaran impares, esa textura se omite). Lo hace un trabajo de WorkManager en primer plano
+  (notificación; se puede salir de la app o cancelar, y el paquete anterior queda intacto). Se
+  activa arriba de todo en `resourcePacks` de `options.txt`; apagarlo solo lo saca de la lista.
+  Si los jars cambiaron, al encenderlo se rehace; también hay «Rehacer». Es un zip (un solo archivo)
+  porque crear miles de archivos por SAF sería lentísimo. PNG propio en Kotlin (`Png.kt`, lee todos
+  los formatos) para que corra igual en el teléfono y en las pruebas.
+  Validar con jars reales: `./gradlew testDebugUnitTest -Pliviano.jars=<dir> -Pliviano.out=<zip>`
+  (el jar del juego debe llamarse `client*.jar` para ir al final).
+- **Ajustes rápidos:** distancia 6 / simulación 5, gráficos rápidos, sin nubes ni sombras,
+  partículas mínimas, sin iluminación suave, mipmap 0, entidades al 50 %, mezcla de biomas 0,
+  sin vsync, 30 FPS. Copia completa en `options.txt.antes-del-modo-liviano` (una vez) y, al apagar,
+  se devuelven solo esas claves a su valor anterior (lo demás que la persona cambió se respeta).
+- **Mods de rendimiento (Modrinth):** FerriteCore, ModernFix y EntityCulling marcados;
+  ImmediatelyFast y Embeddium como «experimental» (sin marcar: no verificados con LTW/Mali). En el
+  perfil del servidor se avisa que pueden chocar con AutoModpack. Al apagar quedan `.disabled`
+  (nunca se borran) y al encender otra vez se reactivan sin bajarlos de nuevo.
+
 ## CurseForge
 Necesita una API key propia (console.curseforge.com), que se ingresa en Ajustes y queda solo en
 el teléfono. Los mods cuyo autor bloquea la distribución por terceros (`downloadUrl` nulo) se

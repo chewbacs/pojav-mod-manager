@@ -89,6 +89,8 @@ class GameFolder(private val context: Context, val treeUri: Uri) {
             listJars(path).any { it.name?.lowercase()?.startsWith("automodpack") == true }
 
     /** Where launcher_profiles.json is, as path segments from the picked tree. */
+    val minecraftPath: List<String> get() = mcPath
+
     private val mcPath: List<String>
         get() = if (tree.findFile(".minecraft")?.isDirectory == true) listOf(".minecraft") else emptyList()
 
@@ -169,6 +171,10 @@ class GameFolder(private val context: Context, val treeUri: Uri) {
     fun write(file: DocumentFile, write: (java.io.OutputStream) -> Unit) {
         context.contentResolver.openOutputStream(file.uri, "w")!!.use(write)
     }
+
+    /** Opens [file] for writing from scratch ("wt": some providers keep the old tail with plain "w"). */
+    fun openOutput(file: DocumentFile): java.io.OutputStream =
+        context.contentResolver.openOutputStream(file.uri, "wt") ?: error("No se pudo escribir ${file.name}")
 
     fun copy(from: DocumentFile, to: DocumentFile) {
         context.contentResolver.openInputStream(from.uri)!!.use { input ->

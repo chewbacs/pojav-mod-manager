@@ -1,0 +1,2 @@
+7 5
+ffffffff ff000000 ffffffff ff000000 ffffffff ffffffff ffffffff ff000000 ff000000 ffffffff ffffffff ffffffff ff000000 ff000000 ff000000 ffffffff ff000000 ff000000 ff000000 ff000000 ff000000 ffffffff ff000000 ff000000 ffffffff ffffffff ff000000 ff000000 ff000000 ff000000 ffffffff ff000000 ff000000 ffffffff ff000000

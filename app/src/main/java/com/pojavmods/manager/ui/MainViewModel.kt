@@ -37,6 +37,12 @@ import com.pojavmods.manager.data.WorldRisk
 import com.pojavmods.manager.data.ModFile
 import com.pojavmods.manager.data.ServerPack
 import com.pojavmods.manager.data.ServerPacks
+import com.pojavmods.manager.data.LiteMode
+import com.pojavmods.manager.data.LiteState
+import com.pojavmods.manager.data.LiteTexturesWorker
+import com.pojavmods.manager.data.PerfMod
+import androidx.work.WorkInfo
+import androidx.work.WorkManager
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -112,7 +118,16 @@ data class UiState(
     /** «No mostrar más» on the single-player tip. */
     val singlePlayerTipHidden: Boolean = false,
     val singlePlayerCreatedFor: Set<String> = emptySet(),
+    // Light mode («Modo liviano») of the current installation
+    val lite: LiteState? = null,
+    val liteBusy: String? = null,
+    val liteProgress: Float? = null,
+    /** The textures job is running for this installation (key). */
+    val liteWorkFor: String? = null,
+    val liteModsOpen: Boolean = false,
 ) {
+    val liteTexturesRunning: Boolean get() = liteWorkFor != null && liteWorkFor == current?.key
+
     /** The current server installation already has a single-player profile next to it (made by this app: key «pojavmods-…»). */
     val singlePlayerExists: Boolean get() = current?.key in singlePlayerCreatedFor ||
         installations.any { i -> i.key != current?.key && i.profiles.any { it.key.startsWith("pojavmods-") } }
@@ -162,6 +177,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             if (granted) openFolder(uri) else prefs.treeUri = null
         }
         checkAppUpdate(silent = true)
+        watchLiteWork()
     }
 
     // ---- Self-update ------------------------------------------------------------------------
@@ -251,9 +267,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 mcVersion = mcOverride ?: profile?.mcVersion ?: "",
                 loader = loaderOverride ?: profile?.loader,
                 mods = emptyList(), results = emptyList(), query = "", scanWarning = null, restorePoints = emptyList(), serverPacks = emptyList(),
+                lite = null, liteModsOpen = false,
             )
         }
         scan()
+        reloadLite()
     }
 
     fun closeInstallation() {
@@ -308,8 +326,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     runCatching { Snapshots.list(f, inst.path) }.getOrDefault(emptyList()) to
                         runCatching { ServerPacks.list(f, inst.path) }.getOrDefault(emptyList())
                 }
+                val lite = withContext(Dispatchers.IO) { runCatching { LiteMode.state(f, inst.path) }.getOrNull() }
                 _state.update { it.copy(mods = mods, scanWarning = warning, scanning = false, scanStatus = null,
-                    restorePoints = points, serverPacks = packs) }
+                    restorePoints = points, serverPacks = packs, lite = lite) }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -708,6 +727,229 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 scan()
             }
         }
+    }
+
+
+    // ---- Light mode («Modo liviano») ----------------------------------------------------------
+
+    private var liteWatchedId: java.util.UUID? = null
+
+    /** Follows the textures job (it survives the app being closed) and reports when it ends. */
+    private fun watchLiteWork() = viewModelScope.launch {
+        WorkManager.getInstance(getApplication()).getWorkInfosForUniqueWorkFlow(LiteTexturesWorker.WORK).collect { infos ->
+            val info = infos.firstOrNull() ?: return@collect
+            val key = info.tags.firstOrNull { it.startsWith(LiteTexturesWorker.TAG) }?.removePrefix(LiteTexturesWorker.TAG) ?: ""
+            if (!info.state.isFinished) {
+                liteWatchedId = info.id
+                val msg = info.progress.getString(LiteTexturesWorker.KEY_MSG) ?: "Preparando texturas…"
+                val frac = info.progress.getFloat(LiteTexturesWorker.KEY_FRAC, 0f)
+                _state.update { it.copy(liteWorkFor = key, liteBusy = msg, liteProgress = frac) }
+            } else if (info.id == liteWatchedId) {
+                liteWatchedId = null
+                val msg = info.outputData.getString(LiteTexturesWorker.KEY_MSG)
+                    ?: if (info.state == WorkInfo.State.CANCELLED) "Se canceló la creación de texturas." else null
+                _state.update { it.copy(liteWorkFor = null, liteBusy = null, liteProgress = null, message = msg ?: it.message) }
+                reloadLite()
+            }
+        }
+    }
+
+    private fun reloadLite() {
+        val f = folder ?: return
+        val inst = _state.value.current ?: return
+        viewModelScope.launch {
+            val lite = withContext(Dispatchers.IO) { runCatching { LiteMode.state(f, inst.path) }.getOrNull() }
+            if (_state.value.current?.path == inst.path) _state.update { it.copy(lite = lite) }
+        }
+    }
+
+    private val forgeLike: Boolean get() = _state.value.loader.let { it == Loader.FORGE || it == Loader.NEOFORGE || it == null }
+
+    /** One light-mode change: restore point first, then [op] (returns the message to show). */
+    private fun liteOp(label: String, rescan: Boolean = false, op: (GameFolder, Installation) -> String?) {
+        val f = folder ?: return
+        val inst = _state.value.current ?: return
+        if (_state.value.liteBusy != null) return
+        _state.update { it.copy(liteBusy = label, liteProgress = null) }
+        viewModelScope.launch {
+            try {
+                val msg = modsLock.withLock {
+                    withContext(Dispatchers.IO) {
+                        try {
+                            checkpoint(f, inst.path, "Modo liviano: $label")
+                        } catch (e: Exception) {
+                            error("no se pudo guardar el punto para volver atrás (${friendly(e)})")
+                        }
+                        op(f, inst)
+                    }
+                }
+                _state.update { it.copy(message = msg ?: it.message) }
+            } catch (e: Exception) {
+                _state.update { it.copy(message = "Modo liviano: ${friendly(e)}") }
+            } finally {
+                _state.update { it.copy(liteBusy = if (it.liteTexturesRunning) it.liteBusy else null) }
+                if (rescan) scan() else {
+                    refreshRestorePoints()
+                    reloadLite()
+                }
+            }
+        }
+    }
+
+    fun liteSettings(on: Boolean) = liteOp(if (on) "ajustes rápidos" else "quitar ajustes rápidos") { f, inst ->
+        if (on) {
+            LiteMode.settingsOn(f, inst.path)
+            "Ajustes rápidos puestos (distancia 6, gráficos rápidos, sin nubes, 30 FPS). Tu options.txt quedó respaldado."
+        } else {
+            LiteMode.settingsOff(f, inst.path)
+            "Ajustes de video como estaban antes."
+        }
+    }
+
+    fun liteTextures(on: Boolean) {
+        val app = getApplication<Application>()
+        val s = _state.value
+        val inst = s.current ?: return
+        if (!on) {
+            if (s.liteTexturesRunning) LiteTexturesWorker.cancel(app)
+            liteOp("quitar texturas livianas") { f, i ->
+                LiteMode.texturesSwitch(f, i.path, false, forgeLike)
+                "Texturas normales otra vez. El paquete queda guardado para activarlo rápido."
+            }
+            return
+        }
+        val mc = s.mcVersion.ifBlank { null }
+        liteOp("texturas livianas") { f, i ->
+            val (jars, vanilla) = LiteMode.sourceJars(f, i.path, mc)
+            val packReady = f.resolve(i.path + "resourcepacks", false)?.findFile(com.pojavmods.manager.data.TextureShrinker.PACK_FILE) != null
+            if (packReady && LiteMode.state(f, i.path).packFrom == LiteMode.fingerprint(jars, vanilla)) {
+                LiteMode.texturesSwitch(f, i.path, true, forgeLike)
+                "Texturas livianas activadas."
+            } else {
+                LiteTexturesWorker.start(app, inst.path, mc, forgeLike)
+                _state.update { it.copy(liteWorkFor = inst.key, liteBusy = "Preparando texturas…", liteProgress = 0f) }
+                null
+            }
+        }
+    }
+
+    /** Makes the pack again (after adding or updating mods). */
+    fun liteRebuild() {
+        val s = _state.value
+        val inst = s.current ?: return
+        if (s.liteBusy != null) return
+        LiteTexturesWorker.start(getApplication(), inst.path, s.mcVersion.ifBlank { null }, forgeLike)
+        _state.update { it.copy(liteWorkFor = inst.key, liteBusy = "Preparando texturas…", liteProgress = 0f) }
+    }
+
+    fun cancelLiteTextures() = LiteTexturesWorker.cancel(getApplication())
+
+    /** Textures and quick settings with one tap (the mods are asked separately); off turns everything off. */
+    fun liteAll(on: Boolean) {
+        val lite = _state.value.lite ?: LiteState()
+        if (on) {
+            if (!lite.settings) liteSettingsThen { if (!lite.textures) liteTextures(true) }
+            else if (!lite.textures) liteTextures(true)
+        } else {
+            if (_state.value.liteTexturesRunning) LiteTexturesWorker.cancel(getApplication())
+            liteOp("apagar todo", rescan = true) { f, inst ->
+                LiteMode.settingsOff(f, inst.path)
+                LiteMode.texturesSwitch(f, inst.path, false, forgeLike)
+                val off = disableLiteMods(f, inst.path)
+                "Modo liviano apagado: ajustes, texturas" + (if (off > 0) " y $off mod${if (off != 1) "s" else ""} de rendimiento" else "") + " como antes."
+            }
+        }
+    }
+
+    private fun liteSettingsThen(next: () -> Unit) {
+        val f = folder ?: return
+        val inst = _state.value.current ?: return
+        _state.update { it.copy(liteBusy = "ajustes rápidos") }
+        viewModelScope.launch {
+            try {
+                modsLock.withLock {
+                    withContext(Dispatchers.IO) {
+                        checkpoint(f, inst.path, "Modo liviano: encender")
+                        LiteMode.settingsOn(f, inst.path)
+                    }
+                }
+                _state.update { it.copy(liteBusy = null) }
+                refreshRestorePoints()
+                next()
+            } catch (e: Exception) {
+                _state.update { it.copy(liteBusy = null, message = "Modo liviano: ${friendly(e)}") }
+            } finally {
+                reloadLite()
+            }
+        }
+    }
+
+    fun openLiteMods() = _state.update { it.copy(liteModsOpen = true) }
+    fun closeLiteMods() = _state.update { it.copy(liteModsOpen = false) }
+
+    /** Whether [m] is already in the installation (installed by hand, or in the server's pack). */
+    fun perfModPresent(m: PerfMod): Boolean {
+        val s = _state.value
+        return s.mods.any { it.enabled && (it.key == "MODRINTH:${m.id}" || normalizeName(it.name) == normalizeName(m.title)) } ||
+            ServerPacks.serverHas(s.serverPackFiles, m.title, m.slug)
+    }
+
+    fun liteModsOn(chosen: List<PerfMod>) {
+        val s = _state.value
+        val mc = s.mcVersion.ifBlank { null }
+        val loader = s.loader
+        val present = s.presentKeys
+        _state.update { it.copy(liteModsOpen = false) }
+        liteOp("mods de rendimiento", rescan = true) { f, inst ->
+            val lite = LiteMode.state(f, inst.path)
+            val names = lite.mods.toMutableList()
+            val done = mutableListOf<String>()
+            val problems = mutableListOf<String>()
+            for (m in chosen) {
+                _state.update { it.copy(liteBusy = "Instalando ${m.title}…") }
+                // Turned off earlier by the light mode: turn it back on instead of downloading it again.
+                val manifest = prefs.manifest(inst.path)
+                val old = names.firstOrNull { n -> n.endsWith(".disabled") && f.findMod(inst.path, n) != null &&
+                    (manifest[n] == "MODRINTH:${m.id}" || ServerPacks.stem(n) == ServerPacks.stem(m.slug + ".jar")) }
+                try {
+                    if (old != null) {
+                        val now = com.pojavmods.manager.data.Repair.setEnabled(f, prefs, inst.path, old, true)
+                        names[names.indexOf(old)] = now
+                    } else {
+                        val r = Installer(f, prefs, cfApi()).install(Source.MODRINTH, m.id, m.title, inst.path, mc, loader, present) { msg ->
+                            _state.update { it.copy(liteBusy = msg) }
+                        }
+                        names += r.installed
+                        problems += r.warnings
+                    }
+                    done += m.title
+                } catch (e: Exception) {
+                    problems += "${m.title}: ${friendly(e)}"
+                }
+            }
+            LiteMode.save(f, inst.path, lite.copy(mods = names.distinct(), modsOn = names.any { !it.endsWith(".disabled") }))
+            (if (done.isNotEmpty()) "Listo: ${done.joinToString()}" else "No se instaló nada") +
+                if (problems.isNotEmpty()) ". Problemas: " + problems.joinToString("; ") else ""
+        }
+    }
+
+    fun liteModsOff() = liteOp("quitar mods de rendimiento", rescan = true) { f, inst ->
+        val n = disableLiteMods(f, inst.path)
+        if (n > 0) "Desactivé $n mod${if (n != 1) "s" else ""} de rendimiento (no se borran: quedan .disabled)." else "No había mods de rendimiento activos."
+    }
+
+    /** Disables (never deletes) the mods the light mode added; returns how many. */
+    private fun disableLiteMods(f: GameFolder, path: List<String>): Int {
+        val lite = LiteMode.state(f, path)
+        var n = 0
+        val names = lite.mods.map { name ->
+            if (!name.endsWith(".disabled") && f.findMod(path, name) != null) {
+                n++
+                com.pojavmods.manager.data.Repair.setEnabled(f, prefs, path, name, false)
+            } else name
+        }
+        LiteMode.save(f, path, lite.copy(mods = names, modsOn = false))
+        return n
     }
 
     // ---- Search & install -------------------------------------------------------------------
