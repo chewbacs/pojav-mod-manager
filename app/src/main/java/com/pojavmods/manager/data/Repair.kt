@@ -171,6 +171,7 @@ class Repair(private val folder: GameFolder, private val prefs: Prefs, private v
                         val file = when (src) {
                             Source.MODRINTH -> ModrinthApi.bestFile(pid, mc, loader)
                             Source.CURSEFORGE -> curseForge?.bestFile(pid, mc, loader)
+                            Source.OWN -> OwnMods.versions(pid, mc, loader).firstOrNull()
                         }
                         if (file != null) Fix.Install(src, pid, title) else null
                     }.getOrNull()

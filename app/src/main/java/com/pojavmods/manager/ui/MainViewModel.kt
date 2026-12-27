@@ -3,6 +3,7 @@ package com.pojavmods.manager.ui
 import android.app.Application
 import android.content.Intent
 import android.net.Uri
+import androidx.documentfile.provider.DocumentFile
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.pojavmods.manager.data.AppUpdater
@@ -17,6 +18,7 @@ import com.pojavmods.manager.data.ManualDownloadException
 import com.pojavmods.manager.data.ModHit
 import com.pojavmods.manager.data.ModScanner
 import com.pojavmods.manager.data.ModrinthApi
+import com.pojavmods.manager.data.OwnMods
 import com.pojavmods.manager.data.Prefs
 import com.pojavmods.manager.data.ProfileInfo
 import com.pojavmods.manager.data.Problem
@@ -155,6 +157,9 @@ data class UpdateConfirm(
 ) {
     val safe: List<Pair<InstalledMod, ModFile>> get() = pairs.filter { p -> risks.none { it.mod.fileName == p.first.fileName } }
 }
+
+/** Key in [UiState.busy] while the person's own jars are being copied. */
+const val IMPORT_KEY = "import"
 
 fun normalizeName(name: String): String =
     name.lowercase().replace(Regex("""\(.*?\)|\[.*?]"""), "").replace(Regex("[^a-z0-9]"), "")
@@ -567,6 +572,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         Source.MODRINTH -> ModrinthApi.versions(pid, s.mcVersion.ifBlank { null }, s.loader)
                         Source.CURSEFORGE -> cfApi()?.versions(pid, s.mcVersion.ifBlank { null }, s.loader)
                             ?: error("Falta la API key de CurseForge (Ajustes)")
+                        Source.OWN -> OwnMods.versions(pid, s.mcVersion.ifBlank { null }, s.loader)
                     }
                 }
                 _state.update { it.copy(versions = list) }
@@ -999,6 +1005,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     when (s.source) {
                         Source.MODRINTH -> ModrinthApi.search(s.query, mc, s.loader, offset)
                         Source.CURSEFORGE -> cfApi()!!.search(s.query, mc, s.loader, offset)
+                        Source.OWN -> OwnMods.search(s.query, mc, s.loader, offset)
                     }
                 }
                 _state.update {
@@ -1118,6 +1125,44 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 _state.update { it.copy(message = friendly(e)) }
             } finally {
                 _state.update { it.copy(busy = it.busy - hit.key) }
+                scan()
+            }
+        }
+    }
+
+    /** Copies the person's own .jar files, picked from the phone, into the current installation. */
+    fun importJars(uris: List<Uri>) {
+        val s = _state.value
+        val f = folder ?: return
+        val inst = s.current ?: return
+        if (uris.isEmpty() || IMPORT_KEY in s.busy) return
+        fun status(msg: String) = _state.update { it.copy(busy = it.busy + (IMPORT_KEY to msg)) }
+        status("Preparando…")
+        viewModelScope.launch {
+            try {
+                val r = modsLock.withLock {
+                    withContext(Dispatchers.IO) {
+                        val docs = uris.mapNotNull { DocumentFile.fromSingleUri(getApplication(), it) }
+                        Installer(f, prefs, cfApi()).importJars(
+                            docs, inst.path, s.mcVersion.ifBlank { null }, s.loader, s.presentKeys,
+                            checkpoint = { old -> checkpoint(f, inst.path, "Cargar mods propios", old, progress = ::status) },
+                            progress = ::status,
+                        )
+                    }
+                }
+                val warnings = r.warnings + if (inst.server && r.installed.isNotEmpty())
+                    listOf("este perfil es de un servidor: si el servidor no tiene el mod, puede no dejarte entrar") else emptyList()
+                _state.update { it.copy(message = buildString {
+                    append(if (r.installed.isEmpty()) "No cargué ningún mod" else "Listo: " + r.installed.joinToString())
+                    if (r.replaced.isNotEmpty()) append(". Reemplacé " + r.replaced.joinToString())
+                    if (warnings.isNotEmpty()) append(". Ojo: " + warnings.joinToString("; "))
+                }) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _state.update { it.copy(message = "No se pudo cargar: ${friendly(e)}") }
+            } finally {
+                _state.update { it.copy(busy = it.busy - IMPORT_KEY) }
                 scan()
             }
         }

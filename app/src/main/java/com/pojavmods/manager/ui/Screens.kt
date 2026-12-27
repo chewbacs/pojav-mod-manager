@@ -957,6 +957,7 @@ private fun InstalledModCard(
 private fun SourceTag(source: Source?) = when (source) {
     Source.MODRINTH -> Tag("Modrinth", Block.Grass)
     Source.CURSEFORGE -> Tag("CurseForge", Color(0xFFF16436))
+    Source.OWN -> Tag("Mis mods", Block.Diamond)
     null -> Tag("Local", Block.StoneLight)
 }
 
@@ -980,12 +981,25 @@ private fun SearchTab(state: UiState, vm: MainViewModel, openUrl: (String) -> Un
         snapshotFlow { listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0 }
             .collect { last -> if (state.results.isNotEmpty() && last >= state.results.size - 4) vm.search(false) }
     }
+    val jarPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments(), vm::importJars)
+    val importing = state.busy[IMPORT_KEY]
     Column(Modifier.fillMaxSize()) {
+        Column(Modifier.padding(horizontal = 16.dp).padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            // Any type: many file managers don't report .jar as application/java-archive and would grey it out.
+            BlockButton(onClick = { jarPicker.launch(arrayOf("*/*")) }, modifier = Modifier.fillMaxWidth(),
+                style = BlockStyle.Stone, enabled = state.busy.isEmpty() && !state.scanning) {
+                Icon(Icons.Default.Folder, null, Modifier.size(16.dp))
+                Spacer(Modifier.width(6.dp))
+                ButtonLabel("Cargar mis mods (.jar)")
+            }
+            importing?.let { XpBar(); Text(it, style = MaterialTheme.typography.bodySmall, color = Block.Xp) }
+        }
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Source.entries.forEach { s ->
                 BlockButton(onClick = { vm.setSource(s) }, modifier = Modifier.weight(1f),
-                    style = if (state.source == s) BlockStyle.Grass else BlockStyle.Stone) {
-                    Text(s.label, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
+                    style = if (state.source == s) BlockStyle.Grass else BlockStyle.Stone,
+                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 10.dp)) {
+                    Text(s.label, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center, maxLines = 1)
                 }
             }
         }
@@ -1057,7 +1071,7 @@ private fun ModHitCard(hit: ModHit, installed: Boolean, progress: String?, onIns
             Column(Modifier.weight(1f)) {
                 Text(hit.title, style = MaterialTheme.typography.titleMedium, color = Block.Text, maxLines = 1,
                     overflow = TextOverflow.Ellipsis, modifier = Modifier.clickable(onClick = onOpen))
-                Text("${hit.author} · ⬇ ${formatCount(hit.downloads)}",
+                Text(if (hit.source == Source.OWN) hit.author else "${hit.author} · ⬇ ${formatCount(hit.downloads)}",
                     style = MaterialTheme.typography.bodySmall, color = Block.TextDim, maxLines = 1)
                 Text(hit.description, style = MaterialTheme.typography.bodyMedium, color = Block.Text,
                     maxLines = 2, overflow = TextOverflow.Ellipsis)

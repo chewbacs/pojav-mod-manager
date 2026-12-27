@@ -1,6 +1,6 @@
 package com.pojavmods.manager.data
 
-enum class Source(val label: String) { MODRINTH("Modrinth"), CURSEFORGE("CurseForge") }
+enum class Source(val label: String) { MODRINTH("Modrinth"), CURSEFORGE("CurseForge"), OWN("Mis mods") }
 
 enum class Loader(val label: String, val modrinth: String, val curseForge: Int) {
     FABRIC("Fabric", "fabric", 4),

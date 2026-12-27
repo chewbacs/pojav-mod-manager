@@ -20,6 +20,15 @@ identifica por SHA-1 en Modrinth (`/version_files`) o por fingerprint (MurmurHas
 en CurseForge, y las actualizaciones salen de `/version_files/update` (Modrinth) o del archivo más
 nuevo compatible (CurseForge). Lo no identificado se nombra con `fabric.mod.json` / `mods.toml`.
 
+## Mods propios
+«Mis mods» (en «Agregar») lista los `.jar` del repo público `chewbacs/pojav-mods` (`OwnMods.REPO`), en una
+carpeta por loader y versión: `forge-1.20.1/mi-mod-1.2.jar`. El mod se reconoce por el nombre del archivo
+y se ofrece como actualización si el número de versión es mayor.
+
+En «Agregar», «Cargar mis mods (.jar)» copia a `mods/` uno o varios `.jar` elegidos con el selector
+del sistema. Si ya hay uno con el mismo nombre de archivo o el mismo id de mod, lo reemplaza (queda
+en el punto para volver atrás). Instala las dependencias que el jar declara y avisa si es de otro loader.
+
 ## Volver atrás, mundos y servidor
 - **Volver a como estaba:** antes de instalar, actualizar, reparar, borrar o activar/desactivar se
   guarda un punto en `<gameDir>/.pojavmods-backups/<fecha>/` (`punto.json` con la lista de jars +

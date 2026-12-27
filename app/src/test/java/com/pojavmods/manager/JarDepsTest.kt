@@ -20,6 +20,21 @@ class JarDepsTest {
         return JarInfo.of(bos.toByteArray())
     }
 
+    @Test fun ownJarNames() {
+        assertEquals("MiMod.jar", Installer.jarName("MiMod.JAR"))
+        assertEquals("x.jar", Installer.jarName("../../x.jar"))
+        for (bad in listOf(null, "mod.zip", ".jar", "mod.jar.txt")) assertNull(Installer.jarName(bad))
+    }
+
+    @Test fun ownJarReplacesOldCopies() {
+        fun mod(id: String) = jar("fabric.mod.json" to """{"id":"$id","version":"1"}""")
+        val current = mapOf("mio-1.0.jar" to mod("mio"), "mio-0.9.jar.disabled" to mod("mio"),
+            "MIO-2.0.jar.disabled" to null, "otro.jar" to mod("otro"), "lib.jar" to jar("a.txt" to "a"))
+        assertEquals(listOf("mio-1.0.jar", "MIO-2.0.jar.disabled"), Installer.replacedBy("mio-2.0.jar", mod("mio"), current))
+        // Without a mod id only the file name counts.
+        assertEquals(emptyList<String>(), Installer.replacedBy("b.jar", jar("b.txt" to "b"), current))
+    }
+
     private val weapons = jar("META-INF/mods.toml" to """
         modLoader = "javafml"
         loaderVersion = "[47,)"

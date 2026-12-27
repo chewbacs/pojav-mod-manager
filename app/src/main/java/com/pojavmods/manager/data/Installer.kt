@@ -1,5 +1,7 @@
 package com.pojavmods.manager.data
 
+import androidx.documentfile.provider.DocumentFile
+
 class Installer(
     private val folder: GameFolder,
     private val prefs: Prefs,
@@ -10,6 +12,8 @@ class Installer(
         val installed: List<String>, val warnings: List<String>, val keys: Map<String, String> = emptyMap(),
         /** Dependencies installed because the app learned them from a game log. */
         val learned: List<String> = emptyList(),
+        /** Files that were in mods/ and an imported jar took the place of. */
+        val replaced: List<String> = emptyList(),
     )
 
     /**
@@ -144,6 +148,69 @@ class Installer(
         return Result(installed, warnings)
     }
 
+    /**
+     * Copies jars picked from the phone into mods/, in place of any older copy of the same mod, and adds missing deps.
+     * [checkpoint] gets the files about to be replaced, before anything changes.
+     */
+    fun importJars(
+        docs: List<DocumentFile>, path: List<String>, mc: String?, loader: Loader?, present: Set<String>,
+        checkpoint: (List<String>) -> Unit, progress: (String) -> Unit,
+    ): Result {
+        val warnings = mutableListOf<String>()
+        val picked = docs.mapNotNull { doc ->
+            val name = jarName(doc.name)
+            if (name == null) {
+                warnings += "${doc.name ?: "un archivo"} no es un .jar"
+                return@mapNotNull null
+            }
+            progress("Leyendo $name…")
+            val info = runCatching { JarInfo.of(folder.readBytes(doc)) }.getOrNull()
+            if (info?.valid != true) {
+                warnings += "$name está dañado o no se pudo leer"
+                return@mapNotNull null
+            }
+            Triple(doc, name, info)
+        }
+        if (picked.isEmpty()) return Result(emptyList(), warnings)
+
+        progress("Revisando los mods instalados…")
+        val current = folder.listJars(path).associateTo(linkedMapOf()) { it.name!! to ModScanner.jarInfo(folder, it) }
+        checkpoint(picked.flatMap { (_, name, info) -> replacedBy(name, info, current) }.distinct())
+
+        val installed = mutableListOf<String>()
+        val replaced = mutableListOf<String>()
+        val jars = mutableListOf<Pair<String, JarInfo>>()
+        for ((doc, name, info) in picked) {
+            try {
+                progress("Guardando $name…")
+                val old = replacedBy(name, info, current)
+                for (o in old) {
+                    if (folder.findMod(path, o)?.delete() == false) error("no se pudo reemplazar $o")
+                    prefs.forget(path, o)
+                    current.remove(o)
+                    if (!installed.remove(o)) replaced += o
+                }
+                if (!folder.writeMod(path, name) { out -> folder.openInput(doc).use { it.copyTo(out) } }) error("ya existe en la carpeta")
+                prefs.forget(path, name)
+                current[name] = info
+                installed += name
+                jars += (info.name ?: name) to info
+                if (info.modIds.isEmpty()) warnings += "$name no dice qué mod es: puede que el juego no lo cargue"
+                else if (loader != null && info.loaders.none { Repair.accepts(loader, it, false) }) {
+                    warnings += "$name es para ${info.loaders.joinToString { it.label }}, no para ${loader.label}"
+                }
+            } catch (e: Exception) {
+                warnings += "$name: ${e.message}"
+            }
+        }
+        val visited = present.toMutableSet()
+        val learned = mutableListOf<String>()
+        resolveJarDeps(jars, path, mc, loader, visited, warnings, learned, progress) { src, id, name ->
+            installed += install(src, id, name, path, mc, loader, visited, progress).also { r -> warnings += r.warnings }.installed
+        }
+        return Result(installed, warnings, learned = learned, replaced = replaced)
+    }
+
     /** [read] gets the jar's metadata once it is downloaded (not called when the file was already there). */
     private fun installFile(
         file: ModFile, displayName: String, path: List<String>, enabled: Boolean, progress: (String) -> Unit,
@@ -178,16 +245,32 @@ class Installer(
     private fun bestFile(source: Source, id: String, mc: String?, loader: Loader?): ModFile? = when (source) {
         Source.MODRINTH -> ModrinthApi.bestFile(id, mc, loader)
         Source.CURSEFORGE -> requireCf().bestFile(id, mc, loader)
+        Source.OWN -> OwnMods.versions(id, mc, loader).firstOrNull()
     }
 
     private fun titleOf(source: Source, id: String): Pair<String, String> = runCatching {
         when (source) {
             Source.MODRINTH -> ModrinthApi.projectTitle(id)
             Source.CURSEFORGE -> requireCf().projectTitle(id)
+            Source.OWN -> OwnMods.entries().first { it.id == id }.let { OwnMods.title(it.fileName) to OwnMods.pageUrl(it) }
         }
     }.getOrDefault(id to "")
 
     companion object {
+        /** A safe name for a picked file, ending in lowercase «.jar» (what the game looks for), or null if it isn't a jar. */
+        fun jarName(displayName: String?): String? {
+            val name = displayName?.substringAfterLast('/')?.trim() ?: return null
+            if (!name.endsWith(".jar", ignoreCase = true) || name.length == 4) return null
+            return name.dropLast(4) + ".jar"
+        }
+
+        /** Files in [current] that [name] takes the place of: same file name, or an enabled jar with the same mod id. */
+        fun replacedBy(name: String, info: JarInfo, current: Map<String, JarInfo?>): List<String> =
+            current.filter { (file, jar) ->
+                file.removeSuffix(".disabled").equals(name, ignoreCase = true) ||
+                    (file.endsWith(".jar") && info.mainId != null && jar?.mainId == info.mainId)
+            }.keys.toList()
+
         /** Dependencies learned from game logs ([learned]: mod id → ids it needs) that neither the jars nor [provided] supply. */
         fun learnedMissing(jars: List<Pair<String, JarInfo>>, provided: Set<String>, learned: Map<String, Set<String>>): Map<String, List<String>> {
             val out = linkedMapOf<String, MutableList<String>>()

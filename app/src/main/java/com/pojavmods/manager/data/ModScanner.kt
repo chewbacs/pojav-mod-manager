@@ -75,6 +75,24 @@ class ModScanner(
             warning = (warning?.let { "$it. " } ?: "") + "No se pudo consultar CurseForge: ${e.message}"
         }
 
+        // The person's own repo: what no catalog recognized, by name.
+        val unknown = mods.filter { it.pageUrl == null }
+        if (unknown.isNotEmpty()) try {
+            progress("Consultando Mis mods…")
+            val own = OwnMods.entries()
+            mods = mods.map { m ->
+                if (m !in unknown) return@map m
+                val id = OwnMods.idOf(m.fileName)
+                val entry = own.firstOrNull { it.id == id } ?: return@map m
+                m.copy(source = Source.OWN, projectId = id, pageUrl = OwnMods.pageUrl(entry),
+                    update = if (canUpdate) OwnMods.update(own, m.fileName, mc, loader) else null)
+            }
+        } catch (e: Exception) {
+            if (unknown.any { it.source == Source.OWN }) {
+                warning = (warning?.let { "$it. " } ?: "") + "No se pudo consultar Mis mods: ${e.message}"
+            }
+        }
+
         val packFiles = runCatching { ServerPacks.list(folder, inst.path).flatMap { it.files } }.getOrDefault(emptyList())
         mods = ServerPacks.mark(mods, packFiles)
         mods = mods.map { m -> m.update?.let { u -> m.copy(majorUpdate = Versions.isMajorJump(m.version, u.versionName, mc)) } ?: m }
